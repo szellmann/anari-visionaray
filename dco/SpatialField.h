@@ -447,7 +447,7 @@ struct SpatialField
 #ifdef WITH_CUDA
       cuda_cwbvh<Block>::bvh_ref samplingBVH;
 #elif defined(WITH_HIP)
-      hip_bvh<Block>::bvh_ref samplingBVH;
+      hip_cwbvh<Block>::bvh_ref samplingBVH;
 #elif defined(WITH_AVX2)
       bvh8<Block>::bvh_ref samplingBVH;
 #else

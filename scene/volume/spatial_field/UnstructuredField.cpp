@@ -8,6 +8,8 @@
 
 #if defined(__CUDACC__)
 #include "visionaray/detail/bvh/cuda_lbvh.h"
+#elif defined(__HIPCC__)
+#include "visionaray/detail/bvh/hip_bvh.h"
 #endif
 
 namespace visionaray {

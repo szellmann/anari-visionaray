@@ -43,14 +43,14 @@ struct BLS
   };
 #elif defined(WITH_HIP)
   union {
-    hip_bvh<basic_triangle<3,float>>::bvh_ref asTriangle;
-    hip_bvh<basic_triangle<3,float>>::bvh_ref asQuad;
-    hip_bvh<basic_sphere<float>>::bvh_ref asSphere;
-    hip_bvh<dco::Cone>::bvh_ref asCone;
-    hip_bvh<basic_cylinder<float>>::bvh_ref asCylinder;
-    hip_bvh<dco::BezierCurve>::bvh_ref asBezierCurve;
-    hip_bvh<dco::ISOSurface>::bvh_ref asISOSurface;
-    hip_bvh<dco::Volume>::bvh_ref asVolume;
+    hip_cwbvh<basic_triangle<3,float>>::bvh_ref asTriangle;
+    hip_cwbvh<basic_triangle<3,float>>::bvh_ref asQuad;
+    hip_cwbvh<basic_sphere<float>>::bvh_ref asSphere;
+    hip_cwbvh<dco::Cone>::bvh_ref asCone;
+    hip_cwbvh<basic_cylinder<float>>::bvh_ref asCylinder;
+    hip_cwbvh<dco::BezierCurve>::bvh_ref asBezierCurve;
+    hip_cwbvh<dco::ISOSurface>::bvh_ref asISOSurface;
+    hip_cwbvh<dco::Volume>::bvh_ref asVolume;
   };
 #elif defined(WITH_AVX2)
   union {
@@ -85,7 +85,7 @@ inline aabb get_bounds(const BLS &bls)
   // with HIP we currently assume that TLSs are built on the host, so the
   // device-resident root node is staged back via hipMemcpy on the host pass;
   // the device pass falls through to the direct node access below.
-  bvh_node hip_root;
+  cwbvh_node hip_root;
   if (bls.type == BLS::Triangle && bls.asTriangle.num_nodes())
     HIP_SAFE_CALL(hipMemcpy(
         &hip_root, bls.asTriangle.nodes(), sizeof(hip_root), hipMemcpyDefault));

@@ -25,7 +25,7 @@ struct GaussianSplat
 #ifdef WITH_CUDA
   cuda_cwbvh<Gaussian>::bvh_ref splatBVH;
 #elif defined(WITH_HIP)
-  hip_bvh<Gaussian>::bvh_ref splatBVH;
+  hip_cwbvh<Gaussian>::bvh_ref splatBVH;
 #else
   bvh4<Gaussian>::bvh_ref splatBVH;
 #endif
@@ -346,13 +346,11 @@ inline hit_record<Ray, primitive<unsigned>> intersect(Ray ray, const Volume &vol
   // Intersect as Gaussian Splat //
 
   if (vol.type == Volume::GaussianSplat) {
-#ifdef WITH_CUDA
+#if defined(WITH_CUDA) || defined(WITH_HIP)
     default_intersector isect;
     auto hr = intersect_ray1_cwbvh<detail::ClosestHit>(ray,
                                                        vol.asGaussianSplat.splatBVH,
                                                        isect);
-#elif defined(WITH_HIP)
-    auto hr = intersect(ray, vol.asGaussianSplat.splatBVH);
 #else
     default_intersector isect;
     auto hr = intersect_ray1_bvhN<detail::ClosestHit>(ray,
