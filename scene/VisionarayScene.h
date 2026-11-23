@@ -3,8 +3,6 @@
 
 #pragma once
 
-// std
-#include <memory>
 // visionaray
 #include "visionaray/bvh.h"
 // ours
@@ -16,15 +14,10 @@
 
 namespace visionaray {
 
-struct VisionaraySceneImpl
+struct VisionarayScene
 {
   enum Type { World, Group, };
   Type type;
-
-  // double-buffered bounds, attaching geoms, vols, etc. updates
-  // back-buffer, buffers get swapped on commit
-  aabb m_bounds[2];
-  int boundsID{0};
 
   // Surface data //
   DeviceHandleArray m_instances;
@@ -36,6 +29,10 @@ struct VisionaraySceneImpl
 
   // flat list of lights (only used if type is World!)
   DeviceObjectArray<dco::LightRef> m_allLights;
+
+  // managed lights (geometry lights the scene created itself
+  // and needs to make sure are properly freed when no longer needed)
+  std::vector<dco::Light> m_managedLights;
 
   // Accels //
   DeviceBVH<dco::BLS> m_TLS;
@@ -49,27 +46,25 @@ struct VisionaraySceneImpl
   VisionarayGlobalState *m_state{nullptr};
 
   // Interface //
-  VisionaraySceneImpl(Type type, VisionarayGlobalState *state);
-  ~VisionaraySceneImpl();
+  VisionarayScene(Type type, VisionarayGlobalState *state);
+  ~VisionarayScene();
   void commit();
+  void reset();
   void release();
   bool isValid() const;
 
-  void attachInstance(dco::Instance inst, unsigned instID, unsigned userID=~0u);
-  void attachSurface(dco::Surface surf, dco::BLS bls, unsigned geomID, unsigned userID=~0u);
-  void attachVolume(dco::Volume vol, dco::BLS bls, unsigned geomID, unsigned userID=~0u);
-  void attachLight(dco::Light light, unsigned id);
-  aabb getBounds() const;
-  index_bvh_ref_t<dco::BLS> refBVH();
+  void attachInstance(dco::Instance inst, unsigned userID=~0u);
+  void attachSurface(dco::Surface surf, dco::BLS bls, unsigned userID=~0u);
+  void attachVolume(dco::Volume vol, dco::BLS bls, unsigned userID=~0u);
+  void attachLight(dco::Light light, unsigned userID=~0u);
+  aabb getBounds();
+  bvh_ref_t<dco::BLS> refBVH();
+  void copyToDevice();
 
  private:
   void dispatch();
 
   VisionarayGlobalState *deviceState();
 };
-
-typedef std::shared_ptr<VisionaraySceneImpl> VisionarayScene;
-VisionarayScene newVisionarayScene(
-    VisionaraySceneImpl::Type type, VisionarayGlobalState *state);
 
 } // namespace visionaray

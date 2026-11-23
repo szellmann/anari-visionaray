@@ -6,33 +6,28 @@
 #include <random>
 #include <thread>
 // ours
-#include "frame/common.h"
-#include "scene/light/HDRI.h"
+#include "dco/Camera.h"
+#include "dco/Frame.h"
 #include "Frame.h"
 #include "for_each.h"
 
 namespace visionaray {
 
-template <typename R, typename TASK_T>
-static std::future<R> async(std::packaged_task<R()> &task, TASK_T &&fcn)
+// Helpers ////////////////////////////////////////////////////////////////////
+
+template<typename Array>
+void *mapHostDeviceArray(Array &arr, bool onDevice=false)
 {
-#if 1
-  return std::async(fcn);
+#if defined(WITH_CUDA) || defined(WITH_HIP)
+  if (!onDevice) {
+    arr.unmapDevice();
+    return (void *)arr.hostPtr();
+  } else {
+    return arr.devicePtr();
+  }
 #else
-  auto task = std::packaged_task<R()>(std::forward<TASK_T>(fcn));
-  auto future = task.get_future();
-
-  std::thread([task = std::move(task)]() mutable { task(); }).detach();
-
-  return future;
+  return arr.devicePtr();
 #endif
-}
-
-template <typename R>
-static bool is_ready(const std::future<R> &f)
-{
-  return !f.valid()
-      || f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 }
 
 // Frame definitions //////////////////////////////////////////////////////////
@@ -47,16 +42,20 @@ Frame::Frame(VisionarayGlobalState *s) : helium::BaseFrame(s)
   CUDA_SAFE_CALL(cudaEventCreate(&m_eventStart));
   CUDA_SAFE_CALL(cudaEventCreate(&m_eventStop));
 
-  CUDA_SAFE_CALL(cudaEventRecord(m_eventStart));
-  CUDA_SAFE_CALL(cudaEventRecord(m_eventStop));
+  CUDA_SAFE_CALL(cudaEventRecord(m_eventStart,
+                                 deviceState()->syncContext->renderingStream));
+  CUDA_SAFE_CALL(cudaEventRecord(m_eventStop,
+                                 deviceState()->syncContext->renderingStream));
 #elif defined(WITH_HIP)
   HIP_SAFE_CALL(hipStreamCreate(&taa.stream));
 
   HIP_SAFE_CALL(hipEventCreate(&m_eventStart));
   HIP_SAFE_CALL(hipEventCreate(&m_eventStop));
 
-  HIP_SAFE_CALL(hipEventRecord(m_eventStart));
-  HIP_SAFE_CALL(hipEventRecord(m_eventStop));
+  HIP_SAFE_CALL(hipEventRecord(m_eventStart,
+                               deviceState()->syncContext->renderingStream));
+  HIP_SAFE_CALL(hipEventRecord(m_eventStop,
+                               deviceState()->syncContext->renderingStream));
 #else
   m_eventStart = std::chrono::steady_clock::now();
   m_eventStop = std::chrono::steady_clock::now();
@@ -92,6 +91,8 @@ VisionarayGlobalState *Frame::deviceState() const
 
 void Frame::commitParameters()
 {
+  waitOnOutstandingWorkIfNeeded();
+
   m_renderer = getParamObject<Renderer>("renderer");
   m_camera = getParamObject<Camera>("camera");
   m_world = getParamObject<World>("world");
@@ -113,6 +114,8 @@ void Frame::commitParameters()
 
 void Frame::finalize()
 {
+  waitOnOutstandingWorkIfNeeded();
+
   if (!m_renderer) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "missing required parameter 'renderer' on frame");
@@ -146,8 +149,8 @@ void Frame::finalize()
   if (m_renderer)
     vframe.stochasticRendering = m_renderer->stochasticRendering();
 
-  vframe.perPixelBytes = 4 * (vframe.colorType == ANARI_FLOAT32_VEC4 ? 4 : 1);
-  m_pixelBuffer.resize(numPixels * vframe.perPixelBytes);
+  m_pixelBuffer.resize(
+      vframe.colorType == ANARI_FLOAT32_VEC4 ? numPixels * 4 : numPixels );
 
   m_depthBuffer.resize(vframe.depthType == ANARI_FLOAT32 ? numPixels : 0);
   m_accumBuffer.resize(numPixels, vec4{0.f});
@@ -211,49 +214,59 @@ bool Frame::getProperty(
       return true;
     }
   }
+  else if (type == ANARI_FLOAT32 && name == "refinementProgress") {
+    if (!m_renderer)
+      return false;
+    if (flags & ANARI_WAIT)
+      wait();
+    const int sampleLimit = m_renderer->visionarayRenderer().sampleLimit();
+    if (sampleLimit <= 0)
+      return false;
+    else {
+      const float progress
+          = float(m_renderer->visionarayRenderer().rendererState.accumID) / sampleLimit;
+      helium::writeToVoidP(ptr, progress);
+      return true;
+    }
+  }
 
   return 0;
 }
 
 void Frame::renderFrame()
 {
-#if !defined(WITH_CUDA) && !defined(WITH_HIP)
-  this->refInc(helium::RefType::INTERNAL);
-#endif
-
   auto *state = deviceState();
-  state->waitOnCurrentFrame();
-  state->currentFrame = this;
+  wait();
 
 #ifdef WITH_CUDA
-  CUDA_SAFE_CALL(cudaEventRecord(m_eventStart));
+  state->commitBuffer.flush();
+  // synchronize copy stream for BVH h2d copies:
+  CUDA_SAFE_CALL(cudaStreamSynchronize(state->syncContext->copyStream));
+  CUDA_SAFE_CALL(cudaEventRecord(m_eventStart, state->syncContext->renderingStream));
 #elif defined(WITH_HIP)
-  HIP_SAFE_CALL(hipEventRecord(m_eventStart));
+  state->commitBuffer.flush();
+  // synchronize copy stream for BVH h2d copies:
+  HIP_SAFE_CALL(hipStreamSynchronize(state->syncContext->copyStream));
+  HIP_SAFE_CALL(hipEventRecord(m_eventStart, state->syncContext->renderingStream));
 #else
-  m_future = async<void>(m_task, [&, state]() {
+  this->refInc(helium::RefType::INTERNAL);
+  state->syncContext->taskQueue.enqueue([state]() { state->commitBuffer.flush(); });
+
+  m_future = state->syncContext->taskQueue.enqueue([this, state]() {
     m_eventStart = std::chrono::steady_clock::now();
-    state->renderingSemaphore.frameStart();
+    state->syncContext->renderingSemaphore.frameStart();
 #endif
-    state->commitBuffer.flush();
 
     if (!isValid()) {
       reportMessage(
           ANARI_SEVERITY_ERROR, "skipping render of incomplete frame object");
-#ifdef WITH_CUDA
-      // TODO: outside this function!
-#elif defined(WITH_HIP)
-      // TODO: outside this function!
-#else
-      std::fill(m_pixelBuffer.begin(), m_pixelBuffer.end(), 0);
-      state->renderingSemaphore.frameEnd();
-#endif
       return;
     }
 
 #if !defined(WITH_CUDA) && !defined(WITH_HIP)
     if (state->commitBuffer.lastObjectFinalization() <= m_frameLastRendered) {
       if (!m_renderer->stochasticRendering()) {
-        state->renderingSemaphore.frameEnd();
+        state->syncContext->renderingSemaphore.frameEnd();
         return;
       }
     }
@@ -276,43 +289,15 @@ void Frame::renderFrame()
     const auto &size = frame.size;
     dco::Camera cam = m_camera->visionarayCamera();
     VisionarayRenderer &rend = m_renderer->visionarayRenderer();
-    VisionarayScene scene = m_world->visionarayScene();
-
-    if (cam.type == dco::Camera::Pinhole)
-      cam.asPinholeCam.begin_frame();
-    else if (cam.type == dco::Camera::Matrix)
-      cam.asMatrixCam.begin_frame();
+    VisionarayScene &scene = m_world->visionarayScene();
+    scene.copyToDevice();
 
     if (m_nextFrameReset) {
-#ifdef WITH_CUDA
-      cuda::for_each(state->renderingStream, 0, size.x, 0, size.y,
-        [=] VSNRAY_GPU_FUNC (int x, int y) {
-          frame.accumBuffer[x+size.x*y] = vec4{0.f};
-          if (frame.depthBuffer) {
-            frame.depthBuffer[x+size.x*y] = 1e31f;
-          }
-      });
-#elif WITH_HIP
-      hip::for_each(state->renderingStream, 0, size.x, 0, size.y,
-        [=] VSNRAY_GPU_FUNC (int x, int y) {
-          frame.accumBuffer[x+size.x*y] = vec4{0.f};
-          if (frame.depthBuffer) {
-            frame.depthBuffer[x+size.x*y] = 1e31f;
-          }
-      });
-#else
-      std::fill(frame.accumBuffer, frame.accumBuffer + size.x * size.y, vec4{0.f});
-      if (frame.depthBuffer) {
-        std::fill(frame.depthBuffer, frame.depthBuffer + size.x * size.y, 1e31f);
-      }
-#endif
       rend.rendererState.accumID = 0;
       m_nextFrameReset = false;
     }
 
     if (rend.rendererState.accumID < rend.sampleLimit()) {
-      rend.rendererState.envID = HDRI::backgroundID;
-
       if (cam.type == dco::Camera::Pinhole) {
         rend.rendererState.currMV = cam.asPinholeCam.get_view_matrix();
         rend.rendererState.currPR = cam.asPinholeCam.get_proj_matrix();
@@ -322,15 +307,9 @@ void Frame::renderFrame()
       }
 
       int frameID = (int)vframe.frameCounter++; // modify the member here!
-      auto worldID = scene->m_worldID;
-      auto onDevice = state->onDevice;
+      auto worldID = scene.m_worldID;
 
-      rend.renderFrame(frame, cam, size, state, onDevice, worldID, frameID);
-
-      if (cam.type == dco::Camera::Pinhole)
-        cam.asPinholeCam.end_frame();
-      else if (cam.type == dco::Camera::Matrix)
-        cam.asMatrixCam.end_frame();
+      rend.renderFrame(frame, cam, size, state, worldID, frameID);
 
       rend.rendererState.prevMV = rend.rendererState.currMV;
       rend.rendererState.prevPR = rend.rendererState.currPR;
@@ -343,10 +322,8 @@ void Frame::renderFrame()
       taa.history.reset(taa.prevBuffer.devicePtr());
 #ifdef WITH_CUDA
       frame.taa.history = cuda_texture_ref<float4, 2>(taa.history);
-      cudaDeviceSynchronize();
 #elif defined(WITH_HIP)
       frame.taa.history = hip_texture_ref<float4, 2>(taa.history);
-      hipDeviceSynchronize();
 #else
       frame.taa.history = texture_ref<float4, 2>(taa.history);
 #endif
@@ -357,7 +334,7 @@ void Frame::renderFrame()
 #elif WITH_HIP
       hip::for_each(taa.stream, 0, size.x, 0, size.y,
 #else
-      parallel::for_each(state->threadPool, 0, size.x, 0, size.y,
+      parallel::for_each(state->syncContext->threadPool, 0, size.x, 0, size.y,
 #endif
           [=] VSNRAY_GPU_FUNC (int x, int y) {
             frame.toneMap(
@@ -366,13 +343,16 @@ void Frame::renderFrame()
 
       // Copy buffers for next pass
 #ifdef WITH_CUDA
-      cudaMemcpy(taa.prevBuffer.devicePtr(), taa.currBuffer.devicePtr(),
-          sizeof(taa.currBuffer[0]) * taa.currBuffer.size(),
-          cudaMemcpyDefault);
-      cudaMemcpy(taa.prevAlbedoBuffer.devicePtr(), taa.currAlbedoBuffer.devicePtr(),
-          sizeof(taa.currAlbedoBuffer[0]) * taa.currAlbedoBuffer.size(),
-          cudaMemcpyDefault);
-      cudaDeviceSynchronize();
+      CUDA_SAFE_CALL(cudaMemcpyAsync(taa.prevBuffer.devicePtr(),
+                                     taa.currBuffer.devicePtr(),
+                                     sizeof(taa.currBuffer[0]) * taa.currBuffer.size(),
+                                     cudaMemcpyDefault, state->syncContext->copyStream));
+      CUDA_SAFE_CALL(cudaMemcpyAsync(taa.prevAlbedoBuffer.devicePtr(),
+                                     taa.currAlbedoBuffer.devicePtr(),
+                                     sizeof(taa.currAlbedoBuffer[0])
+                                        * taa.currAlbedoBuffer.size(),
+                                     cudaMemcpyDefault, state->syncContext->copyStream));
+      CUDA_SAFE_CALL(cudaStreamSynchronize(state->syncContext->copyStream));
 #else
       memcpy(taa.prevBuffer.devicePtr(), taa.currBuffer.devicePtr(),
           sizeof(taa.currBuffer[0]) * taa.currBuffer.size());
@@ -385,11 +365,11 @@ void Frame::renderFrame()
       m_callback(m_callbackUserPtr, state->anariDevice, (ANARIFrame)this);
 
 #ifdef WITH_CUDA
-    CUDA_SAFE_CALL(cudaEventRecord(m_eventStop));
+    CUDA_SAFE_CALL(cudaEventRecord(m_eventStop, state->syncContext->renderingStream));
 #elif defined(WITH_HIP)
-    HIP_SAFE_CALL(hipEventRecord(m_eventStop));
+    HIP_SAFE_CALL(hipEventRecord(m_eventStop, state->syncContext->renderingStream));
 #else
-    state->renderingSemaphore.frameEnd();
+    state->syncContext->renderingSemaphore.frameEnd();
     m_eventStop = std::chrono::steady_clock::now();
     // CPU: calculate directly in async function
     m_duration = std::chrono::duration<float>(m_eventStop - m_eventStart).count();
@@ -475,11 +455,11 @@ void *Frame::mapDepthBuffer()
 bool Frame::ready() const
 {
 #ifdef WITH_CUDA
-  return cudaEventSynchronize(m_eventStop) == cudaSuccess;
+  return cudaEventQuery(m_eventStop) == cudaSuccess;
 #elif WITH_HIP
-  return hipEventSynchronize(m_eventStop) == hipSuccess;
+  return hipEventQuery(m_eventStop) == hipSuccess;
 #else
-  return is_ready(m_future);
+  return helium::tasking::isReady(m_future);
 #endif
 }
 
@@ -487,19 +467,22 @@ void Frame::wait()
 {
 #ifdef WITH_CUDA
   CUDA_SAFE_CALL(cudaEventSynchronize(m_eventStop));
-  if (deviceState()->currentFrame == this)
-    deviceState()->currentFrame = nullptr;
 #elif defined(WITH_HIP)
   HIP_SAFE_CALL(hipEventSynchronize(m_eventStop));
-  if (deviceState()->currentFrame == this)
-    deviceState()->currentFrame = nullptr;
 #else
   if (m_future.valid()) {
     m_future.get();
     this->refDec(helium::RefType::INTERNAL);
-    if (deviceState()->currentFrame == this)
-      deviceState()->currentFrame = nullptr;
   }
+#endif
+}
+
+void Frame::waitOnOutstandingWorkIfNeeded()
+{
+#if !defined(WITH_CUDA) && !defined(WITH_HIP)
+  auto *state = deviceState();
+  if (!state->syncContext->taskQueue.onWorkerThread())
+    wait();
 #endif
 }
 
@@ -579,7 +562,7 @@ bool Frame::checkTAAReset()
 
 void Frame::mapBuffersOnDevice()
 {
-  vframe.pixelBuffer  = (uint8_t *)m_pixelBuffer.mapDevice();
+  vframe.pixelBuffer  = (uint32_t *)m_pixelBuffer.mapDevice();
   vframe.depthBuffer  = (float *)m_depthBuffer.mapDevice();
   vframe.normalBuffer = (float3 *)m_normalBuffer.mapDevice();
   vframe.albedoBuffer = (float3 *)m_albedoBuffer.mapDevice();

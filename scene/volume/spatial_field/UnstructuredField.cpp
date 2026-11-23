@@ -6,6 +6,10 @@
 #include "Connectivity.h"
 #include "UnstructuredField.h"
 
+#if defined(__CUDACC__)
+#include "visionaray/detail/bvh/cuda_lbvh.h"
+#endif
+
 namespace visionaray {
 
 UnstructuredField::UnstructuredField(VisionarayGlobalState *d)
@@ -221,6 +225,8 @@ void UnstructuredField::finalize()
   m_faceNeighbors.reset(fn.data());
 
   auto shell = computeShell(connMesh,fn.data());
+  m_shell.resize(shell.size());
+  m_shell.reset(shell.data());
 
   // build shell BVH, init marcher:
   if (shell.size() > 0) {
@@ -228,47 +234,48 @@ void UnstructuredField::finalize()
     builder.enable_spatial_splits(false);
 
     auto shellBVH2 = builder.build(
-      index_bvh<basic_triangle<3,float>>{}, shell.data(), shell.size());
+      bvh<basic_triangle<3,float>>{}, m_shell.hostPtr(), m_shell.size());
 
 #ifdef WITH_CUDA
-    m_shellBVH = cuda_index_bvh<basic_triangle<3,float>>(shellBVH2);
+    m_shellBVH = cuda_bvh<basic_triangle<3,float>>(shellBVH2);
 #elif defined(WITH_HIP)
-    m_shellBVH = hip_index_bvh<basic_triangle<3,float>>(shellBVH2);
+    m_shellBVH = hip_bvh<basic_triangle<3,float>>(shellBVH2);
 #else
     bvh_collapser collapser;
-    collapser.collapse(shellBVH2, m_shellBVH, deviceState()->threadPool);
+    collapser.collapse(shellBVH2, m_shellBVH, deviceState()->syncContext->threadPool);
 #endif
 
     vfield.asUnstructured.shellBVH = m_shellBVH.ref();
-    vfield.asUnstructured.elems = m_elements.devicePtr(); // devicePtr() here but the data isn't on the device......
+    vfield.asUnstructured.elems = m_elements.devicePtr();
     vfield.asUnstructured.faceNeighbors = m_faceNeighbors.devicePtr();
+    vfield.asUnstructured.shell = m_shell.devicePtr();
   }
 
   // sampling BVHs
 
 #ifdef WITH_CUDA
-  lbvh_builder builder; // the only GPU builder Visionaray has (for now..)
+  cuda::lbvh_builder builder; // the only GPU builder Visionaray has (for now..)
 
   if (!m_elements.empty()) {
     m_elementBVH = builder.build(
-      cuda_index_bvh<dco::UElem>{}, m_elements.devicePtr(), m_elements.size());
+      cuda_bvh<dco::UElem>{}, m_elements.devicePtr(), m_elements.size());
   }
 
   if (!m_grids.empty()) {
     m_gridBVH = builder.build(
-      cuda_index_bvh<dco::UElemGrid>{}, m_grids.devicePtr(), m_grids.size());
+      cuda_bvh<dco::UElemGrid>{}, m_grids.devicePtr(), m_grids.size());
   }
 #elif defined(WITH_HIP)
-  lbvh_builder builder; // the only GPU builder Visionaray has (for now..)
+  hip::lbvh_builder builder; // the only GPU builder Visionaray has (for now..)
 
   if (!m_elements.empty()) {
     m_elementBVH = builder.build(
-      hip_index_bvh<dco::UElem>{}, m_elements.devicePtr(), m_elements.size());
+      hip_bvh<dco::UElem>{}, m_elements.devicePtr(), m_elements.size());
   }
 
   if (!m_grids.empty()) {
     m_gridBVH = builder.build(
-      hip_index_bvh<dco::UElemGrid>{}, m_grids.devicePtr(), m_grids.size());
+      hip_bvh<dco::UElemGrid>{}, m_grids.devicePtr(), m_grids.size());
   }
 #else
   binned_sah_builder builder;
@@ -279,13 +286,13 @@ void UnstructuredField::finalize()
   if (!m_elements.empty()) {
     auto elemBVH2 = builder.build(
       bvh<dco::UElem>{}, m_elements.data(), m_elements.size());
-    collapser.collapse(elemBVH2, m_elementBVH, deviceState()->threadPool);
+    collapser.collapse(elemBVH2, m_elementBVH, deviceState()->syncContext->threadPool);
   }
 
   if (!m_grids.empty()) {
     auto gridBVH2 = builder.build(
       bvh<dco::UElemGrid>{}, m_grids.data(), m_grids.size());
-    collapser.collapse(gridBVH2, m_gridBVH, deviceState()->threadPool);
+    collapser.collapse(gridBVH2, m_gridBVH, deviceState()->syncContext->threadPool);
   }
 #endif
 

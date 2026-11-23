@@ -18,29 +18,28 @@ void Perspective::commitParameters()
   if (!getParam("fovy", ANARI_FLOAT32, &m_fovy))
     m_fovy = 60.f * constants::degrees_to_radians<float>();
   m_aspect = getParam<float>("aspect", 1.f);
+  m_near = getParam<float>("near", 0.f);
+  m_far = getParam<float>("far", FLT_MAX);
   m_apertureRadius = getParam<float>("apertureRadius", 0.f);
   m_focusDistance = getParam<float>("focusDistance", 1.f);
-
-  // float2 imgPlaneSize;
-  // imgPlaneSize.y = 2.f * tanf(0.5f * fovy);
-  // imgPlaneSize.x = imgPlaneSize.y * aspect;
-
-  // m_dir_du = normalize(cross(m_dir, m_up)) * imgPlaneSize.x;
-  // m_dir_dv = normalize(cross(m_dir_du, m_dir)) * imgPlaneSize.y;
-  // m_dir_00 = m_dir - .5f * m_dir_du - .5f * m_dir_dv;
 }
 
 void Perspective::finalize()
 {
   Camera::finalize();
-  vcam.asPinholeCam.perspective(m_fovy, m_aspect, .001f, 1000.f);
-  //vcam.asPinholeCam.look_at(m_pos, m_pos + m_dir, m_up);
-  vcam.asPinholeCam.set_eye(m_pos);
-  vcam.asPinholeCam.set_dir(m_dir);
-  vcam.asPinholeCam.set_up(m_up);
-  vcam.asPinholeCam.set_image_region(m_imageRegion);
-  vcam.asPinholeCam.set_lens_radius(m_apertureRadius);
-  vcam.asPinholeCam.set_focal_distance(m_focusDistance);
+
+  if (m_near < 0.f) { // == 0.f means near is not set
+    reportMessage(ANARI_SEVERITY_WARNING, "near must be > 0");
+    return;
+  }
+
+  if (m_far <= m_near) { // == 0.f means near is not set
+    reportMessage(ANARI_SEVERITY_WARNING, "near must be < far");
+    return;
+  }
+
+  vcam.asPinholeCam.init(m_pos, m_dir, m_up, m_fovy, m_aspect, m_near, m_far,
+      m_imageRegion, m_apertureRadius, m_focusDistance);
 }
 
 } // namespace visionaray

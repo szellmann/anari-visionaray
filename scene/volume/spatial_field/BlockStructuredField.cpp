@@ -9,26 +9,32 @@
 namespace visionaray {
 
 BlockStructuredField::BlockStructuredField(VisionarayGlobalState *d)
-    : SpatialField(d), m_params(this)
+    : SpatialField(d), m_samplingBVH(d), m_params(this)
 {
   vfield.type = dco::SpatialField::BlockStructured;
 }
 
 void BlockStructuredField::commitParameters()
 {
-  m_params.refinementRatio = getParamObject<helium::Array1D>("refinementRatio");
-  m_params.blockBounds = getParamObject<helium::Array1D>("block.bounds");
+  m_params.blockOrigins = getParamObject<helium::Array1D>("block.origin");
+  m_params.blockDims = getParamObject<helium::Array1D>("block.dimensions");
   m_params.blockLevel = getParamObject<helium::Array1D>("block.level");
   m_params.data = getParamObject<helium::Array1D>("data");
-  m_params.gridOrigin = getParam<float3>("gridOrigin", float3(0.f));
-  m_params.gridSpacing = getParam<float3>("gridSpacing", float3(1.f));
+  m_params.gridOrigin = getParam<float3>("origin", float3(0.f));
+  m_params.gridSpacing = getParam<float3>("spacing", float3(1.f));
 }
 
 void BlockStructuredField::finalize()
 {
-  if (!m_params.blockBounds) {
+  if (!m_params.blockOrigins) {
     reportMessage(ANARI_SEVERITY_WARNING,
-        "missing required parameter 'block.bounds' on amr spatial field");
+        "missing required parameter 'block.origin' on amr spatial field");
+    return;
+  }
+
+  if (!m_params.blockDims) {
+    reportMessage(ANARI_SEVERITY_WARNING,
+        "missing required parameter 'block.dimensions' on amr spatial field");
     return;
   }
 
@@ -44,31 +50,29 @@ void BlockStructuredField::finalize()
     return;
   }
 
-  size_t numLevels = m_params.refinementRatio->totalSize();
-  size_t numBlocks = m_params.blockBounds->totalSize();
-  auto *refinementRatio = m_params.refinementRatio->beginAs<unsigned>();
-  auto *blockBounds = m_params.blockBounds->beginAs<aabbi>();
+  size_t numBlocks = m_params.blockOrigins->totalSize();
+  auto *blockOrigins = m_params.blockOrigins->beginAs<int3>();
+  auto *blockDims = m_params.blockDims->beginAs<int3>();
   auto *blockLevels = m_params.blockLevel->beginAs<int>();
   auto *data = m_params.data->beginAs<float>();
 
   m_scalars.clear();
   m_blocks.resize(numBlocks);
 
-  std::vector<aabb> levelBounds(numLevels);
-  for (auto &lb : levelBounds) {
-    lb.invalidate();
+  std::vector<aabb> levelBounds;
+
+  int maxLevel = -1;
+  for (size_t i=0; i<numBlocks; ++i) {
+    maxLevel = std::max(maxLevel,blockLevels[i]);
   }
 
   for (size_t i=0; i<numBlocks; ++i) {
-    int3 blockSize = blockBounds[i].max - blockBounds[i].min + int3(1);
+    int3 blockSize = blockDims[i];
 
-    m_blocks[i].bounds = blockBounds[i];
+    m_blocks[i].bounds = aabbi(blockOrigins[i], blockOrigins[i] + blockDims[i]);
     m_blocks[i].level = blockLevels[i];
     m_blocks[i].scalarOffset = m_scalars.size();
     m_blocks[i].valueRange = box1f(FLT_MAX,-FLT_MAX);
-
-    float cellWidth = powf((float)refinementRatio[blockLevels[i]], (float)blockLevels[i]);
-    (void)cellWidth; // ignore for now
 
     for (int j=0; j<blockSize.x*blockSize.y*blockSize.z; ++j) {
       size_t index = size_t(m_blocks[i].scalarOffset) + j;
@@ -99,31 +103,15 @@ void BlockStructuredField::finalize()
 
   // sampling BVH
 
-  binned_sah_builder builder;
-  builder.enable_spatial_splits(false);
+  m_samplingBVH.update(m_blocks.data(), m_blocks.size(),
+                       BVH_FLAG_ENABLE_SPATIAL_SPLITS | BVH_FLAG_NO_STREAM_SYNCHRONIZE);
 
-#ifdef WITH_CUDA
-  auto hostBVH = builder.build(
-    index_bvh<dco::Block>{}, m_blocks.data(), m_blocks.size());
-
-  m_samplingBVH = cuda_index_bvh<dco::Block>(hostBVH);
-
-  vfield.asBlockStructured.samplingBVH = m_samplingBVH.ref();
-#elif defined(WITH_HIP)
-  auto hostBVH = builder.build(
-    index_bvh<dco::Block>{}, m_blocks.data(), m_blocks.size());
-
-  m_samplingBVH = hip_index_bvh<dco::Block>(hostBVH);
-
-  vfield.asBlockStructured.samplingBVH = m_samplingBVH.ref();
+#if defined(WITH_CUDA) || defined(WITH_HIP)
+  vfield.asBlockStructured.samplingBVH = m_samplingBVH.deviceCWBVH();
+#elif defined(WITH_AVX2)
+  vfield.asBlockStructured.samplingBVH = m_samplingBVH.deviceBVH8();
 #else
-  auto samplingBVH2 = builder.build(
-    index_bvh<dco::Block>{}, m_blocks.data(), m_blocks.size());
-
-  bvh_collapser collapser;
-  collapser.collapse(samplingBVH2, m_samplingBVH, deviceState()->threadPool);
-
-  vfield.asBlockStructured.samplingBVH = m_samplingBVH.ref();
+  vfield.asBlockStructured.samplingBVH = m_samplingBVH.deviceBVH4();
 #endif
 
   mat3 S = mat3::scaling(voxelBounds.size()/m_bounds.size());
@@ -141,7 +129,8 @@ void BlockStructuredField::finalize()
 
 bool BlockStructuredField::isValid() const
 {
-  return m_samplingBVH.num_nodes();
+  return m_params.blockOrigins && m_params.blockDims &&
+      m_params.blockLevel && m_params.data;
 }
 
 aabb BlockStructuredField::bounds() const
@@ -160,16 +149,16 @@ __global__ void BlockStructuredField_buildGridGPU(dco::GridAccel    vaccel,
     return;
 
   const auto &block = blocks[blockID];
-  int cellSize = block.cellSize();
+  float cellSize = block.cellSize();
 
   for (int z=0; z<block.numCells().z; ++z) {
     for (int y=0; y<block.numCells().y; ++y) {
       for (int x=0; x<block.numCells().x; ++x) {
         vec3i cellID(x,y,z);
-        vec3i cell_lower = (block.bounds.min+cellID)*cellSize;
-        vec3i cell_upper = (block.bounds.min+cellID+vec3i(1))*cellSize;
-        box3f cellBounds(vec3f(cell_lower)-vec3f(cellSize*0.5f),
-                         vec3f(cell_upper)+vec3f(cellSize*0.5f)); // +/- filterDomain
+        vec3f cell_lower = vec3f(block.bounds.min+cellID)*cellSize;
+        vec3f cell_upper = vec3f(block.bounds.min+cellID+vec3i(1))*cellSize;
+        box3f cellBounds(cell_lower-vec3f(cellSize*0.5f),
+                         cell_upper+vec3f(cellSize*0.5f)); // +/- filterDomain
         float scalar = block.getScalar(x,y,z);
 
         rasterizeBox(vaccel,cellBounds,box1f(scalar),cellSize);
@@ -232,18 +221,18 @@ void BlockStructuredField::buildGrid()
   dco::GridAccel &vaccel = m_gridAccel.visionarayAccel();
 
   size_t numBlocks = m_blocks.size();
-  parallel::for_each(deviceState()->threadPool, 0, numBlocks,
+  parallel::for_each(deviceState()->syncContext->threadPool, 0, numBlocks,
     [&](size_t blockID) {
       const auto &block = m_blocks[blockID];
-      int cellSize = block.cellSize();
+      float cellSize = block.cellSize();
       for (int z=0; z<block.numCells().z; ++z) {
         for (int y=0; y<block.numCells().y; ++y) {
           for (int x=0; x<block.numCells().x; ++x) {
             vec3i cellID(x,y,z);
-            vec3i cell_lower = (block.bounds.min+cellID)*cellSize;
-            vec3i cell_upper = (block.bounds.min+cellID+vec3i(1))*cellSize;
-            box3f cellBounds(vec3f(cell_lower)+m_params.gridOrigin-vec3f(cellSize*0.5f),
-                             vec3f(cell_upper)+m_params.gridOrigin+vec3f(cellSize*0.5f)); // +/- filterDomain
+            vec3f cell_lower = vec3f(block.bounds.min+cellID)*cellSize;
+            vec3f cell_upper = vec3f(block.bounds.min+cellID+vec3i(1))*cellSize;
+            box3f cellBounds(cell_lower+m_params.gridOrigin-vec3f(cellSize*0.5f),
+                             cell_upper+m_params.gridOrigin+vec3f(cellSize*0.5f)); // +/- filterDomain
             float scalar = block.getScalar(x,y,z);
 
             rasterizeBox(vaccel,cellBounds,box1f(scalar),cellSize);

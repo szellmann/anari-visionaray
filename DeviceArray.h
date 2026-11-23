@@ -8,6 +8,7 @@
 #include <vector>
 // ours
 #include "DeviceCopyableObjects.h"
+#include "SyncContext.h"
 
 #ifdef WITH_CUDA
 // cuda
@@ -39,21 +40,21 @@ struct DeviceArray
 
   ~DeviceArray()
   {
-    CUDA_SAFE_CALL(cudaFree(devicePtr));
+    CUDA_SAFE_CALL(cudaFreeHost(devicePtr));
     devicePtr = nullptr;
     len = 0;
   }
 
   DeviceArray(size_t n)
   {
-    CUDA_SAFE_CALL(cudaMalloc(&devicePtr, n*sizeof(T)));
+    CUDA_SAFE_CALL(cudaHostAlloc(&devicePtr, n*sizeof(T), cudaHostAllocDefault));
     len = n;
   }
 
   DeviceArray(const DeviceArray &rhs)
   {
     if (&rhs != this) {
-      CUDA_SAFE_CALL(cudaMalloc(&devicePtr, rhs.len*sizeof(T)));
+      CUDA_SAFE_CALL(cudaHostAlloc(&devicePtr, rhs.len*sizeof(T), cudaHostAllocDefault));
       CUDA_SAFE_CALL(cudaMemcpy(devicePtr, rhs.devicePtr, len*sizeof(T),
                                 cudaMemcpyDeviceToDevice));
       CUDA_SAFE_CALL(cudaDeviceSynchronize());
@@ -64,11 +65,11 @@ struct DeviceArray
   DeviceArray(DeviceArray &&rhs)
   {
     if (&rhs != this) {
-      CUDA_SAFE_CALL(cudaMalloc(&devicePtr, rhs.len*sizeof(T)));
+      CUDA_SAFE_CALL(cudaHostAlloc(&devicePtr, rhs.len*sizeof(T), cudaHostAllocDefault));
       CUDA_SAFE_CALL(cudaMemcpy(devicePtr, rhs.devicePtr, len*sizeof(T),
                                 cudaMemcpyDeviceToDevice));
       CUDA_SAFE_CALL(cudaDeviceSynchronize());
-      CUDA_SAFE_CALL(cudaFree(rhs.devicePtr));
+      CUDA_SAFE_CALL(cudaFreeHost(rhs.devicePtr));
       len = rhs.len;
       rhs.devicePtr = nullptr;
       rhs.len = 0;
@@ -78,7 +79,7 @@ struct DeviceArray
   DeviceArray &operator=(const DeviceArray &rhs)
   {
     if (&rhs != this) {
-      CUDA_SAFE_CALL(cudaMalloc(&devicePtr, rhs.len*sizeof(T)));
+      CUDA_SAFE_CALL(cudaHostAlloc(&devicePtr, rhs.len*sizeof(T), cudaHostAllocDefault));
       CUDA_SAFE_CALL(cudaMemcpy(devicePtr, rhs.devicePtr, len*sizeof(T),
                                 cudaMemcpyDeviceToDevice));
       CUDA_SAFE_CALL(cudaDeviceSynchronize());
@@ -90,11 +91,11 @@ struct DeviceArray
   DeviceArray &operator=(DeviceArray &&rhs)
   {
     if (&rhs != this) {
-      CUDA_SAFE_CALL(cudaMalloc(&devicePtr, rhs.len*sizeof(T)));
+      CUDA_SAFE_CALL(cudaHostAlloc(&devicePtr, rhs.len*sizeof(T), cudaHostAllocDefault));
       CUDA_SAFE_CALL(cudaMemcpy(devicePtr, rhs.devicePtr, len*sizeof(T),
                                 cudaMemcpyDeviceToDevice));
       CUDA_SAFE_CALL(cudaDeviceSynchronize());
-      CUDA_SAFE_CALL(cudaFree(rhs.devicePtr));
+      CUDA_SAFE_CALL(cudaFreeHost(rhs.devicePtr));
       rhs.devicePtr = nullptr;
       rhs.len = 0;
     }
@@ -110,6 +111,9 @@ struct DeviceArray
   size_t size() const
   { return len; }
 
+  bool empty() const
+  { return len==0; }
+
   void resize(size_t n)
   {
     if (n == len)
@@ -117,20 +121,24 @@ struct DeviceArray
 
     T *temp{nullptr};
     if (devicePtr && len > 0) {
-      CUDA_SAFE_CALL(cudaMalloc(&temp, len*sizeof(T)));
+      CUDA_SAFE_CALL(cudaHostAlloc(&temp, len*sizeof(T), cudaHostAllocDefault));
       CUDA_SAFE_CALL(cudaMemcpy(temp, devicePtr, len*sizeof(T),
                                 cudaMemcpyDeviceToDevice));
       CUDA_SAFE_CALL(cudaDeviceSynchronize());
-      CUDA_SAFE_CALL(cudaFree(devicePtr));
+      CUDA_SAFE_CALL(cudaFreeHost(devicePtr));
     }
 
-    CUDA_SAFE_CALL(cudaMalloc(&devicePtr, n*sizeof(T)));
+    devicePtr = nullptr;
 
-    if (temp) {
-      CUDA_SAFE_CALL(cudaMemcpy(devicePtr, temp, std::min(n, len)*sizeof(T),
-                                cudaMemcpyDeviceToDevice));
-      CUDA_SAFE_CALL(cudaDeviceSynchronize());
-      CUDA_SAFE_CALL(cudaFree(temp));
+    if (n > 0) {
+      CUDA_SAFE_CALL(cudaHostAlloc(&devicePtr, n*sizeof(T), cudaHostAllocDefault));
+
+      if (temp) {
+        CUDA_SAFE_CALL(cudaMemcpy(devicePtr, temp, std::min(n, len)*sizeof(T),
+                                  cudaMemcpyDeviceToDevice));
+        CUDA_SAFE_CALL(cudaDeviceSynchronize());
+        CUDA_SAFE_CALL(cudaFreeHost(temp));
+      }
     }
 
     len = n;
@@ -228,6 +236,9 @@ struct DeviceArray
   size_t size() const
   { return len; }
 
+  bool empty() const
+  { return len==0; }
+
   void resize(size_t n)
   {
     if (n == len)
@@ -242,13 +253,17 @@ struct DeviceArray
       HIP_SAFE_CALL(hipFree(devicePtr));
     }
 
-    HIP_SAFE_CALL(hipMalloc(&devicePtr, n*sizeof(T)));
+    devicePtr = nullptr;
 
-    if (temp) {
-      HIP_SAFE_CALL(hipMemcpy(devicePtr, temp, std::min(n, len)*sizeof(T),
-                              hipMemcpyDeviceToDevice));
-      HIP_SAFE_CALL(hipDeviceSynchronize());
-      HIP_SAFE_CALL(hipFree(temp));
+    if (n > 0) {
+      HIP_SAFE_CALL(hipMalloc(&devicePtr, n*sizeof(T)));
+
+      if (temp) {
+        HIP_SAFE_CALL(hipMemcpy(devicePtr, temp, std::min(n, len)*sizeof(T),
+                                hipMemcpyDeviceToDevice));
+        HIP_SAFE_CALL(hipDeviceSynchronize());
+        HIP_SAFE_CALL(hipFree(temp));
+      }
     }
 
     len = n;
@@ -338,6 +353,9 @@ struct DeviceArray
   size_t size() const
   { return len; }
 
+  bool empty() const
+  { return len==0; }
+
   void resize(size_t n)
   {
     if (n == len)
@@ -350,11 +368,15 @@ struct DeviceArray
       std::free(devicePtr);
     }
 
-    devicePtr = (T *)std::malloc(n*sizeof(T));
+    devicePtr = nullptr;
 
-    if (temp) {
-      std::memcpy(devicePtr, temp, std::min(n, len)*sizeof(T));
-      std::free(temp);
+    if (n > 0) {
+      devicePtr = (T *)std::malloc(n*sizeof(T));
+
+      if (temp) {
+        std::memcpy(devicePtr, temp, std::min(n, len)*sizeof(T));
+        std::free(temp);
+      }
     }
 
     len = n;
@@ -369,13 +391,14 @@ struct DeviceArray
 
 // ==================================================================
 // for use with device lambdas, to avoid per-thread copy of
-// larger objects (cuda/hip versions, plus host emulation):
+// larger objects (cuda/hip versions, plus host emulation).
+// NOTE: Host->device copies are shallow!
 // ==================================================================
 
 template <typename T>
 struct DevicePointer
 {
-  explicit DevicePointer(const T *input)
+  VSNRAY_CPU_FUNC explicit DevicePointer(const T *input)
   {
 #ifdef WITH_CUDA
     CUDA_SAFE_CALL(cudaMalloc(&pointer, sizeof(T)));
@@ -387,11 +410,16 @@ struct DevicePointer
     pointer = (T *)std::malloc(sizeof(T));
     std::memcpy(pointer, input, sizeof(T));
 #endif
+    refCount = (size_t*)std::malloc(sizeof(size_t));
+    *refCount = 1ull;
   }
 
-  ~DevicePointer()
+  VSNRAY_FUNC ~DevicePointer()
   {
-    if (refCount-- == 0) {
+    if (isOnDevice())
+      return;
+
+    if (--(*refCount) == 0) {
 #ifdef WITH_CUDA
       CUDA_SAFE_CALL(cudaFree(pointer));
 #elif defined(WITH_HIP)
@@ -402,19 +430,22 @@ struct DevicePointer
     }
   }
 
-  DevicePointer(DevicePointer &rhs)
+  VSNRAY_FUNC DevicePointer(DevicePointer &rhs)
+    : pointer(rhs.pointer), refCount(rhs.refCount)
   {
-    pointer = rhs.pointer;
-    refCount = rhs.refCount;
-    rhs.refCount++;
+    if (isOnDevice())
+      return;
+
+    (*rhs.refCount)++;
   }
 
-  DevicePointer &operator=(DevicePointer &rhs)
+  VSNRAY_FUNC DevicePointer &operator=(DevicePointer &rhs)
   {
     if (&rhs != this) {
       pointer = rhs.pointer;
       refCount = rhs.refCount;
-      rhs.refCount++;
+      if (!isOnDevice())
+        (*refCount)++;
     }
     return *this;
   }
@@ -430,17 +461,41 @@ struct DevicePointer
   __device__
   __forceinline__ T &operator*()
   { return *pointer; }
+
+  __device__
+  __forceinline__ const T *operator->() const
+  { return pointer; }
+
+  __device__
+  __forceinline__ T *operator->()
+  { return pointer; }
 #else
   const T &operator*() const
   { return *pointer; }
 
   T &operator*()
   { return *pointer; }
+
+  const T *operator->() const
+  { return pointer; }
+
+  T *operator->()
+  { return pointer; }
 #endif
 
  private:
   T *pointer{nullptr};
-  size_t refCount{0ull};
+  size_t *refCount{nullptr};
+
+  constexpr bool isOnDevice() const {
+#ifdef __CUDA_ARCH__
+    return true;
+#elif defined(__HIP_DEVICE_COMPILE__)
+    return true;
+#else
+    return false;
+#endif
+  }
 };
 
 // ==================================================================
@@ -470,14 +525,20 @@ struct HostDeviceArray : public std::vector<T>
     deviceMapped = false;
   }
 
-  void set(size_t index, const T &value)
+  void set(size_t index, const T &value, T init = T{})
   {
+    size_t prevSize = Base::size();
+
     if (index >= Base::size())
       resize(index+1);
 
     std::unique_lock<std::mutex> l(mtx);
-    updated = true;
+    for (size_t i=prevSize; i<Base::size()-1; ++i) {
+      Base::operator[](i) = init;
+    }
+
     Base::operator[](index) = value;
+    updated = true;
   }
 
   void resize(size_t n)
@@ -546,6 +607,10 @@ struct HostDeviceArray : public std::vector<T>
 
     std::unique_lock<std::mutex> l(mtx);
     deviceData.resize(Base::size());
+
+    if (deviceData.empty())
+      return;
+
 #ifdef WITH_CUDA
     CUDA_SAFE_CALL(cudaMemcpy(deviceData.data(),
                               Base::data(),
@@ -603,7 +668,9 @@ struct DeviceObjectArray : private std::vector<T>
   typedef typename std::vector<T>::value_type value_type;
   typedef std::vector<T> Base;
 
-  DeviceObjectArray() = default;
+  DeviceObjectArray(SyncContext::SP syncContext) : syncContext(syncContext)
+  {}
+
   ~DeviceObjectArray() = default;
 
   DeviceObjectHandle alloc(const T &obj)
@@ -670,15 +737,17 @@ struct DeviceObjectArray : private std::vector<T>
       std::unique_lock<std::mutex> l(mtx);
       deviceData.resize(Base::size());
 #ifdef WITH_CUDA
-      CUDA_SAFE_CALL(cudaMemcpy(deviceData.data(),
-                     Base::data(),
-                     Base::size() * sizeof(T),
-                     cudaMemcpyHostToDevice));
+      CUDA_SAFE_CALL(cudaMemcpyAsync(deviceData.data(),
+                                     Base::data(),
+                                     Base::size() * sizeof(T),
+                                     cudaMemcpyHostToDevice,
+                                     syncContext->copyStream));
 #elif defined(WITH_HIP)
-      HIP_SAFE_CALL(hipMemcpy(deviceData.data(),
-                    Base::data(),
-                    Base::size() * sizeof(T),
-                    hipMemcpyHostToDevice));
+      HIP_SAFE_CALL(hipMemcpyAsync(deviceData.data(),
+                                   Base::data(),
+                                   Base::size() * sizeof(T),
+                                   hipMemcpyHostToDevice,
+                                   syncContext->copyStream));
 #else
       // TODO: assert trivially copyable
       memcpy(deviceData.data(), Base::data(), Base::size() * sizeof(T));
@@ -687,6 +756,8 @@ struct DeviceObjectArray : private std::vector<T>
     }
     return deviceData.data();
   }
+
+  SyncContext::SP syncContext;
 
   std::vector<DeviceObjectHandle> freeHandles;
   DeviceArray<T> deviceData;

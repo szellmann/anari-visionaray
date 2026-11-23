@@ -3,8 +3,8 @@
 
 #pragma once
 
+#include "dco/DDA.h"
 #include "renderer/common.h"
-#include "renderer/DDA.h"
 #include "scene/volume/spatial_field/Connectivity.h"
 #include "scene/volume/spatial_field/Plane.h"
 #include "DeviceCopyableObjects.h"
@@ -267,7 +267,7 @@ inline float elementMarchVolume(ScreenSample &ss,
 
     if (!hr.hit || hr.t>=ray.tmax) break;
 
-    const auto *triangles = sf.asUnstructured.shellBVH.primitives();
+    const auto *triangles = sf.asUnstructured.shell;
     auto tri = triangles[hr.prim_id];
     auto n = cross(tri.e1,tri.e2);
 
@@ -368,6 +368,105 @@ inline float elementMarchVolume(ScreenSample &ss,
 }
 
 //=========================================================
+// Ray marching 3DGS
+//=========================================================
+
+struct GaussianSplatIntersector : basic_intersector<GaussianSplatIntersector> {
+  using basic_intersector<GaussianSplatIntersector>::operator();
+
+  int count = 0;
+  #define K 32
+  struct {
+    float t;
+    float alpha;
+    int prim_id;
+    int geom_id;
+  } hits[K];
+
+  VSNRAY_FUNC
+  hit_record<Ray, primitive<unsigned>> operator()(const Ray &ray, const dco::Gaussian &g) {
+    auto hr = intersect(ray, g);
+
+    if (hr.hit) {
+      if (count < K) {
+        int i = count - 1;
+        while (i >= 0 && hr.t < hits[i].t) {
+          hits[i+1] = hits[i];
+          i--;
+        }
+        hits[i+1] = {hr.t, hr.u/*alpha*/, hr.prim_id, hr.geom_id};
+        count++;
+      }
+
+      // BVH traversal isn't guaranteed to be ordered. If the array is full but
+      // we found a closer hit than the furthest, insert that:
+      else {
+        if (hr.t < hits[K-1].t) {
+          int i = K-2;
+          while (i >= 0 && hr.t < hits[i].t) {
+            hits[i+1] = hits[i];
+            i--;
+          }
+          hits[i+1] = {hr.t, hr.u/*alpha*/, hr.prim_id, hr.geom_id};
+        }
+      }
+    }
+
+    // Only report hits for node culling. "Real" hits are checked for
+    // by inspecting this->count
+    hit_record<Ray, primitive<unsigned>> result;
+    result.hit = (count == K);
+    result.t   = result.hit ? hits[K-1].t : FLT_MAX;
+    return result;
+  }
+};
+
+VSNRAY_FUNC
+inline float rayMarchGaussianSplats(ScreenSample &ss,
+                                    const DeviceObjectRegistry &onDevice,
+                                    Ray ray,
+                                    const dco::Volume &vol,
+                                    float3 &color,
+                                    float& alpha)
+{
+  ray.intersectionMask = Ray::GaussianResponse;
+
+  color = float3(0,0,0);
+  float transmittance = 1.f;
+  float t = FLT_MAX;
+
+  for (;;)  {
+    GaussianSplatIntersector isect;
+#if defined(WITH_CUDA) || defined(WITH_HIP)
+    auto hr = intersect_ray1_cwbvh<detail::ClosestHit>(ray,vol.asGaussianSplat.splatBVH,isect);
+#else
+    auto hr = intersect_ray1_bvhN<detail::ClosestHit>(ray,vol.asGaussianSplat.splatBVH,isect);
+#endif
+
+    if (isect.count == 0) break;
+
+    for (int i=0; i<isect.count; ++i) {
+      float g_t = isect.hits[i].t;
+      float g_alpha = isect.hits[i].alpha;
+      int g_prim_id = isect.hits[i].prim_id;
+      float3 g_color = ((float3 *)vol.asGaussianSplat.colors.data)[g_prim_id];
+
+      color += transmittance * g_alpha * g_color;
+      transmittance *= 1.f - g_alpha;
+
+      if (t == FLT_MAX) t = g_t;
+    }
+
+    if (transmittance < 0.001f) break;
+    ray.tmin = isect.hits[isect.count-1].t + 1e-4f;
+  }
+
+  alpha = 1.f - transmittance;
+
+  return t;
+}
+
+//=========================================================
 // Ray marching all other field types
 //=========================================================
 
@@ -422,6 +521,7 @@ inline float rayMarchVolume(ScreenSample &ss,
         if (sampleGradient(sf,P,delta,gn))
           gn = normalize(gn);
 
+        float3 gn_unflipped = gn;
         gn = faceforward(gn, viewDir, gn);
 
         shadedColor = float3(0.f);
@@ -429,14 +529,17 @@ inline float rayMarchVolume(ScreenSample &ss,
         if (length(gn) > 1e-10f) {
           auto safe_rcp = [](float f) { return f > 0.f ? 1.f/f : 0.f; };
           for (unsigned lightID=0; lightID<numLights; ++lightID) {
-            const dco::Light &light = getLight(allLights, lightID, onDevice);
+            const dco::LightRef &lightRef = allLights[lightID];
 
-            LightSample ls = sampleLight(light, P, ss.random);
+            LightSample ls = sampleLight(onDevice, lightRef, P, ss.random);
 
             dco::Material mat = dco::createMaterial();
             mat.type = dco::Material::Matte;
             mat.asMatte.color = dco::createMaterialParamRGB();
             mat.asMatte.color.rgb = sample.xyz();
+
+            vec3 lightDir = normalize(ls.dir);
+            const float NdotL = fmaxf(0.f,dot(gn,lightDir));
 
             auto color = evalMaterial(mat,
                                       onDevice,
@@ -444,11 +547,11 @@ inline float rayMarchVolume(ScreenSample &ss,
                                       float3(0.f), // objPos, not used..
                                       UINT_MAX, // primID, not used..
                                       gn, gn,
+                                      gn_unflipped,
                                       float3(0.f), float3(0.f), // tangent, bitangent
                                       normalize(viewDir),
-                                      normalize(ls.dir),
-                                      ls.intensity * safe_rcp(ls.dist2));
-            color = color * safe_rcp(ls.pdf);
+                                      lightDir);
+            color = color * ls.Le * NdotL * safe_rcp(ls.pdf);
             shadedColor += color;
           }
         }

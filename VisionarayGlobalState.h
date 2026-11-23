@@ -5,19 +5,15 @@
 
 // helium
 #include "helium/BaseGlobalDeviceState.h"
-// visionaray
-#include "visionaray/detail/thread_pool.h"
 // ours
 #include "DeviceObjectRegistry.h"
-#include "RenderingSemaphore.h"
+#include "SyncContext.h"
 
 namespace visionaray {
 
-struct Frame;
-
 struct VisionarayGlobalState : public helium::BaseGlobalDeviceState
 {
-  thread_pool threadPool;
+  SyncContext::SP syncContext;
 
   struct ObjectUpdates
   {
@@ -29,14 +25,9 @@ struct VisionarayGlobalState : public helium::BaseGlobalDeviceState
   DeviceCopyableObjects dcos;
   DeviceObjectRegistry onDevice;
 
-#ifdef WITH_CUDA
-  cudaStream_t renderingStream;
-#elif defined(WITH_HIP)
-  hipStream_t renderingStream;
-#else
-  RenderingSemaphore renderingSemaphore;
+#if defined(WITH_CUDA)
+  cudaDeviceProp deviceProps;
 #endif
-  Frame *currentFrame{nullptr};
 
   anari::Device anariDevice{nullptr}; // public handle of _this_ helide instance
 
@@ -44,7 +35,6 @@ struct VisionarayGlobalState : public helium::BaseGlobalDeviceState
 
   VisionarayGlobalState(ANARIDevice d);
   ~VisionarayGlobalState();
-  void waitOnCurrentFrame() const;
 };
 
 // Helper functions/macros ////////////////////////////////////////////////////

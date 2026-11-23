@@ -105,20 +105,20 @@ void Cone::finalize()
       vattributes[i].resize(sizeInBytes);
       vattributes[i].reset(m_vertexAttributes[i]->begin());
 
-      vgeom.vertexAttributes[i].data = vattributes[i].devicePtr();
-      vgeom.vertexAttributes[i].len = m_vertexAttributes[i]->size();
-      vgeom.vertexAttributes[i].typeInfo
+      vgeom.vertex.attributes[i].data = vattributes[i].devicePtr();
+      vgeom.vertex.attributes[i].len = m_vertexAttributes[i]->size();
+      vgeom.vertex.attributes[i].typeInfo
           = getInfo(m_vertexAttributes[i]->elementType());
     }
   }
 
   m_BVH.update((const dco::Cone *)vgeom.primitives.data,
                vgeom.primitives.len,
-               0); // no spatial splits for cones yet!
+               BVH_FLAG_NO_STREAM_SYNCHRONIZE); // no spatial splits for cones yet!
 
   vBLS.type = dco::BLS::Cone;
 #if defined(WITH_CUDA) || defined(WITH_HIP)
-  vBLS.asCone = m_BVH.deviceIndexBVH2();
+  vBLS.asCone = m_BVH.deviceCWBVH();
 #else
   vBLS.asCone = m_BVH.deviceBVH4();
 #endif

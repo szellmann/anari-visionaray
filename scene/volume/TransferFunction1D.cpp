@@ -49,6 +49,8 @@ void TransferFunction1D::commitParameters()
 
 void TransferFunction1D::finalize()
 {
+  Volume::finalize();
+
   if (!m_field) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "no spatial field provided to transferFunction1D volume");
@@ -150,7 +152,7 @@ void TransferFunction1D::finalize()
 
   vBLS.type = dco::BLS::Volume;
 #if defined(WITH_CUDA) || defined(WITH_HIP)
-  vBLS.asVolume = m_BVH.deviceIndexBVH2();
+  vBLS.asVolume = m_BVH.deviceCWBVH();
 #else
   vBLS.asVolume = m_BVH.deviceBVH4();
 #endif
@@ -184,9 +186,6 @@ aabb TransferFunction1D::bounds() const
 void TransferFunction1D::dispatch()
 {
   deviceState()->dcos.volumes.update(vvol.volID, vvol);
-
-  // Upload/set accessible pointers
-  deviceState()->onDevice.volumes = deviceState()->dcos.volumes.devicePtr();
 }
 
 } // namespace visionaray

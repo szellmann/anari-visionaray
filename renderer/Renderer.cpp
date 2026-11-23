@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "Raycast.h"
-#include "DirectLight.h"
+#include "Pathtrace.h"
 #include "Renderer.h"
 #include "scene/surface/material/sampler/common.h" // for imageSamplerUpdateData (TODO!)
 
@@ -14,19 +14,20 @@ void VisionarayRenderer::renderFrame(const dco::Frame &frame,
                                      const dco::Camera &cam,
                                      uint2 size,
                                      VisionarayGlobalState *state,
-                                     const DeviceObjectRegistry &DD,
                                      unsigned worldID, int frameID)
 {
-  DevicePointer<DeviceObjectRegistry> onDevicePtr(&DD);
+  DevicePointer<DeviceObjectRegistry> onDevicePtr(&state->onDevice);
   DevicePointer<RendererState> rendererStatePtr(&rendererState);
   DevicePointer<dco::Frame> framePtr(&frame);
   DevicePointer<dco::Camera> camPtr(&cam);
   if (type == Raycast) {
     asRaycast.renderFrame(
-        onDevicePtr, rendererStatePtr, framePtr, camPtr, size, state, worldID, frameID);
-  } else if (type == DirectLight) {
-    asDirectLight.renderFrame(
-        onDevicePtr, rendererStatePtr, framePtr, camPtr, size, state, worldID, frameID);
+        onDevicePtr, rendererStatePtr, framePtr, camPtr, size,
+        state->syncContext, worldID, frameID);
+  } else if (type == Pathtrace) {
+    asPathtrace.renderFrame(
+        onDevicePtr, rendererStatePtr, framePtr, camPtr, size,
+        state->syncContext, worldID, frameID);
   }
 }
 
@@ -46,7 +47,6 @@ void Renderer::commitParameters()
   m_ambientColor = getParam<vec3>("ambientColor", vec3(1.f));
   m_ambientRadiance = getParam<float>("ambientRadiance", 0.2f);
   m_renderMode = getParamString("mode", "default");
-  m_gradientShading = getParam<bool>("gradientShading", false);
   m_heatMapEnabled = getParam<bool>("heatMapEnabled", false);
   m_heatMapScale = getParam<float>("heatMapScale", 0.1f);
 }
@@ -135,15 +135,14 @@ void Renderer::finalize()
     vrend.rendererState.renderMode = RenderMode::GeometryAttribute3;
   else if (m_renderMode == "geometry.color")
     vrend.rendererState.renderMode = RenderMode::GeometryColor;
-  vrend.rendererState.gradientShading = m_gradientShading;
   vrend.rendererState.heatMapEnabled = m_heatMapEnabled;
   vrend.rendererState.heatMapScale = m_heatMapScale;
 }
 
 Renderer *Renderer::createInstance(std::string_view subtype, VisionarayGlobalState *s)
 {
-  if (subtype == "direct_light" || subtype == "default")
-    return new DirectLight(s);
+  if (subtype == "pathtrace" || subtype == "default")
+    return new Pathtrace(s);
   else if (subtype == "raycast")
     return new Raycast(s);
   else

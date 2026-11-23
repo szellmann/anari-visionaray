@@ -58,6 +58,11 @@ void PBM::commitParameters()
 
   m_normal.sampler = getParamObject<Sampler>("normal");
 
+  m_emissive.value = float3(0.f, 0.f, 0.f);
+  getParam("emissive", ANARI_FLOAT32_VEC3, &m_emissive.value);
+  m_emissive.sampler = getParamObject<Sampler>("emissive");
+  m_emissive.attribute = toAttribute(getParamString("emissive", "none"));
+
   m_clearcoat.value = 0.f;
   getParam("clearcoat", ANARI_FLOAT32, &m_clearcoat.value);
   m_clearcoat.sampler = getParamObject<Sampler>("clearcoat");
@@ -89,6 +94,8 @@ void PBM::commitParameters()
 void PBM::finalize()
 {
   vmat.type = dco::Material::PhysicallyBased;
+
+  auto emissive = vmat.asPhysicallyBased.emissive;
 
   vmat.asPhysicallyBased.baseColor.rgb = m_baseColor.value.xyz();
   vmat.asPhysicallyBased.baseColor.attribute = m_baseColor.attribute;
@@ -169,6 +176,15 @@ void PBM::finalize()
     vmat.asPhysicallyBased.normal.samplerID = UINT_MAX;
   }
 
+  vmat.asPhysicallyBased.emissive.rgb = m_emissive.value;
+  vmat.asPhysicallyBased.emissive.attribute = m_emissive.attribute;
+  if (m_emissive.sampler && m_emissive.sampler->isValid()) {
+    vmat.asPhysicallyBased.emissive.samplerID
+        = m_emissive.sampler->visionaraySampler().samplerID;
+  } else {
+    vmat.asPhysicallyBased.emissive.samplerID = UINT_MAX;
+  }
+
   vmat.asPhysicallyBased.clearcoat.f = m_clearcoat.value;
   vmat.asPhysicallyBased.clearcoat.attribute = m_clearcoat.attribute;
   if (m_clearcoat.sampler && m_clearcoat.sampler->isValid()) {
@@ -209,6 +225,13 @@ void PBM::finalize()
 
   vmat.asPhysicallyBased.alphaMode = m_alphaMode;
   vmat.asPhysicallyBased.alphaCutoff = m_alphaCutoff;
+
+  if (emissive.rgb != vmat.asPhysicallyBased.emissive.rgb ||
+      emissive.attribute != vmat.asPhysicallyBased.emissive.attribute ||
+      emissive.samplerID != vmat.asPhysicallyBased.emissive.samplerID) {
+    // Trigger a BLAS rebuild (instances):
+    deviceState()->objectUpdates.lastBLSReconstructSceneRequest = helium::newTimeStamp();
+  }
 
   dispatch();
 }

@@ -4,20 +4,18 @@
 #pragma once
 
 #include "renderer/common.h"
-#include "renderer/VolumeIntegration.h"
-#include "sampleCDF.h"
-#include "VisionarayGlobalState.h"
+#include "SyncContext.h"
 
 namespace visionaray {
 
-struct VisionarayRendererDirectLight
+struct VisionarayRendererPathtrace
 {
   void renderFrame(DevicePointer<DeviceObjectRegistry> onDevicePtr,
                    DevicePointer<RendererState> rendererStatePtr,
                    DevicePointer<dco::Frame> framePtr,
                    DevicePointer<dco::Camera> camPtr,
                    uint2 size,
-                   VisionarayGlobalState *state,
+                   SyncContext::SP syncContext,
                    unsigned worldID, int frameID);
 
   constexpr static bool stochasticRendering{true};

@@ -93,20 +93,20 @@ void Sphere::finalize()
       vattributes[i].resize(sizeInBytes);
       vattributes[i].reset(m_vertexAttributes[i]->begin());
 
-      vgeom.vertexAttributes[i].data = vattributes[i].devicePtr();
-      vgeom.vertexAttributes[i].len = m_vertexAttributes[i]->size();
-      vgeom.vertexAttributes[i].typeInfo
+      vgeom.vertex.attributes[i].data = vattributes[i].devicePtr();
+      vgeom.vertex.attributes[i].len = m_vertexAttributes[i]->size();
+      vgeom.vertex.attributes[i].typeInfo
           = getInfo(m_vertexAttributes[i]->elementType());
     }
   }
 
   m_BVH.update((const dco::Sphere *)vgeom.primitives.data,
                vgeom.primitives.len,
-               BVH_FLAG_ENABLE_SPATIAL_SPLITS);
+               BVH_FLAG_ENABLE_SPATIAL_SPLITS | BVH_FLAG_NO_STREAM_SYNCHRONIZE);
 
   vBLS.type = dco::BLS::Sphere;
 #if defined(WITH_CUDA) || defined(WITH_HIP)
-  vBLS.asSphere = m_BVH.deviceIndexBVH2();
+  vBLS.asSphere = m_BVH.deviceCWBVH();
 #else
   vBLS.asSphere = m_BVH.deviceBVH4();
 #endif

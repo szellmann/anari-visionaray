@@ -3,8 +3,6 @@
 
 #pragma once
 
-// visionaray
-#include "visionaray/material.h"
 // ours
 #include "common.h"
 #include "DeviceCopyableObjects.h"
@@ -18,22 +16,6 @@ inline float epsilonFrom(const vec3 &P, const vec3 &dir, float t)
   constexpr float ulpEpsilon = 0x1.fp-18;
   return max_element(vec4(abs(P), max_element(abs(dir)) * t)) * ulpEpsilon;
 }
-
-struct ScreenSample
-{
-  int x, y;
-  int frameID;
-  uint2 frameSize;
-  Random random;
-
-  inline VSNRAY_FUNC bool debug() {
-#if 1
-    return x == frameSize.x/2 && y == frameSize.y/2;
-#else
-    return false;
-#endif
-  }
-};
 
 enum class RenderMode
 {
@@ -65,12 +47,12 @@ struct RendererState
   texture_ref<vector<4, unorm<8>>, 2> bgImage;
 #endif
   RenderMode renderMode{RenderMode::Default};
+  int maxBounce{7};
   float4 *clipPlanes{nullptr};
   unsigned numClipPlanes{0};
   int sampleLimit{1024};
   int pixelSamples{1};
   int accumID{0};
-  int envID{-1};
   // TAA
   bool taaEnabled{false};
   float taaAlpha{0.3f};
@@ -79,7 +61,6 @@ struct RendererState
   mat4 currMV{mat4::identity()};
   mat4 currPR{mat4::identity()};
   // Volume
-  bool gradientShading{false};
   float volumeSamplingRateInv{2.0f};
   // AO
   float3 ambientColor{1.f, 1.f, 1.f};
@@ -149,25 +130,6 @@ vec3 hsv2rgb(vec3 in)
             break;
     }
     return out;
-}
-
-inline VSNRAY_FUNC
-float fresnel_dielectric(float etai, float etat, float cosi, float cost) {
-    // approximation for s-polarized light (perpendicular)
-    auto rs = ( etai * cosi - etat * cost )
-            / ( etai * cosi + etat * cost );
-
-    // approximation for p-polarized light (parallel)
-    auto rp = ( etat * cosi - etai * cost )
-            / ( etat * cosi + etai * cost );
-
-    return (rs * rs + rp * rp) / 2.f;
-}
-
-inline VSNRAY_FUNC int uniformSampleOneLight(Random &rnd, int numLights)
-{
-  int which = int(rnd() * numLights); if (which == numLights) which = 0;
-  return which;
 }
 
 VSNRAY_FUNC
@@ -243,10 +205,19 @@ inline void getNormals(const dco::Geometry &geom,
   if (geom.type == dco::Geometry::Triangle) {
     auto tri = geom.as<dco::Triangle>(primID);
     Ng = normalize(cross(tri.e1,tri.e2));
-    if (geom.normal.len
-        && geom.normal.typeInfo.dataType == ANARI_FLOAT32_VEC3) {
+    if (geom.faceVarying.normal.len
+        && geom.faceVarying.normal.typeInfo.dataType == ANARI_FLOAT32_VEC3) {
+      uint3 index(3 * primID, 3 * primID + 1, 3 * primID + 2);
+      auto *normals = (const vec3 *)geom.faceVarying.normal.data;
+      vec3 n1 = normals[index.x];
+      vec3 n2 = normals[index.y];
+      vec3 n3 = normals[index.z];
+      Ns = lerp_r(n1, n2, n3, uv.x, uv.y);
+      Ns = normalize(Ns);
+    } else if (geom.vertex.normal.len
+        && geom.vertex.normal.typeInfo.dataType == ANARI_FLOAT32_VEC3) {
       uint3 index = getTriangleIndex(geom.index, primID);
-      auto *normals = (const vec3 *)geom.normal.data;
+      auto *normals = (const vec3 *)geom.vertex.normal.data;
       vec3 n1 = normals[index.x];
       vec3 n2 = normals[index.y];
       vec3 n3 = normals[index.z];
@@ -321,16 +292,31 @@ inline vec4 getTangent(
   vec4f tng(0.f);
 
   if (geom.type == dco::Geometry::Triangle) {
-    if (geom.tangent.len) {
-      uint3 index = getTriangleIndex(geom.index, primID);
-      if (geom.tangent.typeInfo.dataType == ANARI_FLOAT32_VEC3) {
-        auto *tangents = (const vec3 *)geom.tangent.data;
+    if (geom.faceVarying.tangent.len) {
+      uint3 index(3 * primID, 3 * primID + 1, 3 * primID + 2);
+      if (geom.faceVarying.tangent.typeInfo.dataType == ANARI_FLOAT32_VEC3) {
+        auto *tangents = (const vec3 *)geom.faceVarying.tangent.data;
         vec3 tng1 = tangents[index.x];
         vec3 tng2 = tangents[index.y];
         vec3 tng3 = tangents[index.z];
         tng = vec4(lerp_r(tng1, tng2, tng3, uv.x, uv.y), 1.f);
-      } else if (geom.tangent.typeInfo.dataType == ANARI_FLOAT32_VEC4) {
-        auto *tangents = (const vec4 *)geom.tangent.data;
+      } else if (geom.faceVarying.tangent.typeInfo.dataType == ANARI_FLOAT32_VEC4) {
+        auto *tangents = (const vec4 *)geom.faceVarying.tangent.data;
+        vec4 tng1 = tangents[index.x];
+        vec4 tng2 = tangents[index.y];
+        vec4 tng3 = tangents[index.z];
+        tng = lerp_r(tng1, tng2, tng3, uv.x, uv.y);
+      }
+    } else if (geom.vertex.tangent.len) {
+      uint3 index = getTriangleIndex(geom.index, primID);
+      if (geom.vertex.tangent.typeInfo.dataType == ANARI_FLOAT32_VEC3) {
+        auto *tangents = (const vec3 *)geom.vertex.tangent.data;
+        vec3 tng1 = tangents[index.x];
+        vec3 tng2 = tangents[index.y];
+        vec3 tng3 = tangents[index.z];
+        tng = vec4(lerp_r(tng1, tng2, tng3, uv.x, uv.y), 1.f);
+      } else if (geom.vertex.tangent.typeInfo.dataType == ANARI_FLOAT32_VEC4) {
+        auto *tangents = (const vec4 *)geom.vertex.tangent.data;
         vec4 tng1 = tangents[index.x];
         vec4 tng2 = tangents[index.y];
         vec4 tng3 = tangents[index.z];
@@ -343,11 +329,16 @@ inline vec4 getTangent(
 }
 
 VSNRAY_FUNC
-inline vec4 getAttribute(const dco::Geometry &geom,
-                         const dco::Instance &inst,
-                         dco::Attribute attrib,
-                         unsigned primID,
-                         const vec2 uv)
+#ifdef __CUDACC__
+static __noinline__
+#else
+inline
+#endif
+vec4 getAttribute(const dco::Geometry &geom,
+                  const dco::Instance &inst,
+                  dco::Attribute attrib,
+                  unsigned primID,
+                  const vec2 uv)
 {
   vec4f color{0.f, 0.f, 0.f, 1.f};
 
@@ -357,16 +348,63 @@ inline vec4 getAttribute(const dco::Geometry &geom,
   if ((int)attrib >= 5) // hit attributes!
     return color;
 
-  dco::Array vertexColors = geom.vertexAttributes[(int)attrib];
+  dco::Array faceVaryingColors = geom.faceVarying.attributes[(int)attrib];
+  dco::Array vertexColors = geom.vertex.attributes[(int)attrib];
   dco::Array primitiveColors = geom.primitiveAttributes[(int)attrib];
   dco::Uniform geometryColor = geom.uniformAttributes[(int)attrib];
   dco::Uniform instanceColor = inst.uniformAttributes[(int)attrib];
 
+  const TypeInfo &faceVaryingColorInfo = faceVaryingColors.typeInfo;
   const TypeInfo &vertexColorInfo = vertexColors.typeInfo;
   const TypeInfo &primitiveColorInfo = primitiveColors.typeInfo;
 
   // vertex colors take precedence over primitive colors
-  if (vertexColors.len > 0) {
+  if (faceVaryingColors.len > 0) {
+    if (geom.type == dco::Geometry::Triangle) {
+      uint3 index(3 * primID,
+                  3 * primID + 1,
+                  3 * primID + 2);
+      const auto *source1
+          = (const uint8_t *)faceVaryingColors.data
+              + index.x * faceVaryingColorInfo.sizeInBytes;
+      const auto *source2
+          = (const uint8_t *)faceVaryingColors.data
+              + index.y * faceVaryingColorInfo.sizeInBytes;
+      const auto *source3
+          = (const uint8_t *)faceVaryingColors.data
+              + index.z * faceVaryingColorInfo.sizeInBytes;
+      vec4f c1 = toRGBA(source1, faceVaryingColorInfo);
+      vec4f c2 = toRGBA(source2, faceVaryingColorInfo);
+      vec4f c3 = toRGBA(source3, faceVaryingColorInfo);
+      color = lerp_r(c1, c2, c3, uv.x, uv.y);
+    }
+    else if (geom.type == dco::Geometry::Quad) {
+      uint4 index(4 * primID,
+                  4 * primID + 1,
+                  4 * primID + 2,
+                  4 * primID + 3);
+      const auto *source1
+          = (const uint8_t *)faceVaryingColors.data
+              + index.x * faceVaryingColorInfo.sizeInBytes;
+      const auto *source2
+          = (const uint8_t *)faceVaryingColors.data
+              + index.y * faceVaryingColorInfo.sizeInBytes;
+      const auto *source3
+          = (const uint8_t *)faceVaryingColors.data
+              + index.z * faceVaryingColorInfo.sizeInBytes;
+      const auto *source4
+          = (const uint8_t *)faceVaryingColors.data
+              + index.w * faceVaryingColorInfo.sizeInBytes;
+      vec4f c1 = toRGBA(source1, faceVaryingColorInfo);
+      vec4f c2 = toRGBA(source2, faceVaryingColorInfo);
+      vec4f c3 = toRGBA(source3, faceVaryingColorInfo);
+      vec4f c4 = toRGBA(source4, faceVaryingColorInfo);
+      if (primID%2==0)
+        color = lerp_r(c1, c2, c4, uv.x, uv.y);
+      else
+        color = lerp_r(c3, c4, c2, 1.f-uv.x, 1.f-uv.y);
+    }
+  } else if (vertexColors.len > 0) {
     if (geom.type == dco::Geometry::Triangle) {
       uint3 index = getTriangleIndex(geom.index, primID);
       const auto *source1
@@ -643,6 +681,22 @@ inline float getOpacity(const dco::Material &mat,
 }
 
 VSNRAY_FUNC
+inline float3 getEmission(const dco::Material &mat,
+                          const DeviceObjectRegistry &onDevice,
+                          const dco::AttributeRec &attribs,
+                          float3 objPos,
+                          unsigned primID)
+{
+  if (mat.type == dco::Material::PhysicallyBased) {
+    vec3 emissive = getRGBA(
+        mat.asPhysicallyBased.emissive, onDevice, attribs, objPos, primID).xyz();
+    return emissive;
+  }
+
+  return float3(0.f);
+}
+
+VSNRAY_FUNC
 inline float getTransmission(const dco::Material &mat,
                              const DeviceObjectRegistry &onDevice,
                              const dco::AttributeRec &attribs,
@@ -681,7 +735,7 @@ inline vec3 getPerturbedNormal(const dco::Material &mat,
     if (onDevice.samplers && dco::validHandle(mat.asPhysicallyBased.normal.samplerID)) {
       const auto &samp = onDevice.samplers[mat.asPhysicallyBased.normal.samplerID];
       vec4 s = getSample(samp, onDevice, attribs, objPos, primID);
-      vec3 tbnN = s.xyz();
+      vec3 tbnN = s.xyz() * 2.f - vec3(1.f);
       if (length(tbnN) > 0.f) {
         vec3f objN = normalize(TBN * tbnN);
         //pn = lerp_r(N, objN, 0.5f); // encode in outTransform!
@@ -691,6 +745,27 @@ inline vec3 getPerturbedNormal(const dco::Material &mat,
   }
 
   return pn;
+}
+
+VSNRAY_FUNC
+inline mat4 getTransform(const dco::Instance &inst, const Ray &ray)
+{
+  if (inst.type == dco::Instance::Transform) {
+    return inst.xfms[0];
+  } else if (inst.type == dco::Instance::MotionTransform) {
+    float rayTime = clamp(ray.time, inst.time.min, inst.time.max);
+
+    float time01 = rayTime - inst.time.min / (inst.time.max - inst.time.min);
+
+    unsigned ID1 = unsigned(float(inst.len-1) * time01);
+    unsigned ID2 = min((unsigned)inst.len-1, ID1+1);
+
+    float frac = time01 * (inst.len-1) - ID1;
+
+    return lerp_r(inst.xfms[ID1], inst.xfms[ID2], frac);
+  }
+
+  return {};
 }
 
 VSNRAY_FUNC
@@ -716,6 +791,10 @@ inline mat3 getNormalTransform(const dco::Instance &inst, const Ray &ray)
 
   return {};
 }
+
+//=========================================================
+// BSDF eval
+//=========================================================
 
 VSNRAY_FUNC
 inline float pow2(float f)
@@ -767,8 +846,15 @@ VSNRAY_FUNC
 inline float D_GGX(float NdotH, float roughness, float EPS)
 {
   float alpha = roughness;
-  return (alpha*alpha*heaviside(NdotH))
-    / (constants::pi<float>()*pow2(NdotH*NdotH*(alpha*alpha-1.f)+1.f));
+  float alpha2 = alpha * alpha;
+
+  float d = (NdotH * alpha2 - NdotH) * NdotH + 1.f;
+  float denom = constants::pi<float>() * d * d;
+  return alpha2 / fmaxf(EPS, denom);
+  //float denom
+  //  = constants::pi<float>()*pow2(NdotH*NdotH*(alpha*alpha-1.f)+1.f);
+  //if (denom==0.f) denom = EPS;
+  //return (alpha*alpha*heaviside(NdotH)) / denom;
 }
 
 VSNRAY_FUNC
@@ -813,8 +899,9 @@ inline float V_SmithGGXCorrelated(float NdotV, float NdotL, float roughness)
   // height-correlated Smith function - accorcing to Heitz
   // correlating masking and shading is a bit more accurate:
   float alpha = roughness;
-  float GGXV = NdotL / (NdotV + sqrtf(alpha*alpha + (1.f-alpha*alpha) * NdotV*NdotV));
-  float GGXL = NdotV / (NdotL + sqrtf(alpha*alpha + (1.f-alpha*alpha) * NdotL*NdotL));
+  float a2 = alpha * alpha;
+  float GGXV = NdotL * sqrtf(a2 + (1.f - a2) * NdotV * NdotV);
+  float GGXL = NdotV * sqrtf(a2 + (1.f - a2) * NdotL * NdotL);
   return 0.5f / (GGXV + GGXL);
 }
 
@@ -825,15 +912,151 @@ inline float V_Kelemen(float LdotH, const float EPS)
 }
 
 VSNRAY_FUNC
+inline float mapRoughness(float roughness)
+{
+  return fmaxf(0.045f, roughness);
+}
+
+VSNRAY_FUNC
+inline void pdfGGXVNDF(const float3 &lightDir,
+                       const float3 &viewDir,
+                       bool anisotropicSpecular,
+                       float alpha_x, float alpha_y,
+                       float eta_i, float eta_t,
+                       const vec3 Ng, const vec3 Ns,
+                       const vec3 Ng_unflipped,
+                       // tangent/bitangent transformed by anisotropic direction:
+                       const vec3 anisotropicT, const vec3 anisotropicB,
+                       float &pdfSpec,
+                       float &pdfTrans)
+{
+  constexpr float EPS = 1e-14f;
+
+  // calculate specular PDF:
+  pdfSpec = 0.f, pdfTrans = 0.f;
+  const float NdotL = dot(Ns,lightDir);
+  const float NdotV = fmaxf(EPS,dot(Ns,viewDir));
+
+  if (NdotL > 0.f) {
+    float3 H = viewDir+lightDir;
+    float lenH = length(H);
+
+    if (lenH > 1e-4f) {
+      H /= lenH;
+
+      float NdotH = fmaxf(EPS,dot(Ns,H));
+      float VdotH = fmaxf(EPS,dot(viewDir,H));
+
+      float D, G1;
+
+      if (!anisotropicSpecular) {
+        const float alpha_x2 = alpha_x * alpha_x;
+        D = D_GGX(NdotH, alpha_x, EPS);
+        G1 = 2.f*NdotV / (NdotV+sqrtf(alpha_x2 + (1.f-alpha_x2) * NdotV * NdotV));
+      } else {
+        const float alpha_x2 = alpha_x * alpha_x;
+        const float alpha_y2 = alpha_y * alpha_y;
+        const float TdotH = dot(anisotropicT,H);
+        const float BdotH = dot(anisotropicB,H);
+        D = D_GGX_Anisotropic(NdotH, TdotH, BdotH, alpha_x, alpha_y);
+
+        const float TdotV = dot(anisotropicT,viewDir);
+        const float BdotV = dot(anisotropicB,viewDir);
+
+        const float alpha_v = sqrtf(TdotV * TdotV * alpha_x2 + BdotV * BdotV * alpha_y2);
+        const float alpha_v2 = alpha_v * alpha_v;
+        G1 = 2.f*NdotV / (NdotV+sqrtf(alpha_v2 + (1.f-alpha_v2) * NdotV * NdotV));
+      }
+
+      pdfSpec = (D*G1) / (4.f*NdotV);
+    }
+  }
+
+  // calculate transmissive PDF:
+  if (NdotL < 0.f) {
+    float3 H = -(viewDir * eta_i + lightDir * eta_t);
+    float lenH = length(H);
+
+    if (lenH > 1e-4f) {
+      H /= lenH;
+
+      if (dot(Ns,H) < 0.f) H = -H;
+
+      const float alpha = alpha_x; // TODO!
+      const float alpha2 = alpha * alpha;
+
+      float NdotH = fmaxf(EPS,dot(Ns,H));
+      float LdotH = fabsf(dot(lightDir,H));
+      float VdotH = fabsf(dot(viewDir,H));
+
+      if (VdotH > 0.f && LdotH > 0.f) {
+        float D = D_GGX(NdotH, alpha, EPS);
+        float G1 = 2.f*NdotV / (NdotV+sqrtf(alpha2 + (1.f-alpha2) * NdotV * NdotV));
+        float pdfNe = (D*G1 * VdotH) / NdotV;
+
+        float denom = (eta_i * VdotH + eta_t * LdotH);
+        float jacobian = (eta_t * eta_t * LdotH) / (denom * denom);
+
+        pdfTrans = pdfNe * jacobian;
+      }
+    }
+  }
+}
+
+VSNRAY_FUNC
+inline void pdfGGXVNDF(const float3 &lightDir,
+                       const float3 &viewDir,
+                       float alpha, float eta_i, float eta_t,
+                       const vec3 Ng, const vec3 Ns,
+                       const vec3 Ng_unflipped,
+                       float &pdfSpec)
+{
+  // convenience overload, isotropic and w/o transmissive pdf:
+  float pdfTrans{0.f};
+  float3 T{0.f}, B{0.f};
+  pdfGGXVNDF(lightDir,
+             viewDir,
+             false,
+             alpha, alpha,
+             eta_i, eta_t,
+             Ng, Ns,
+             Ng_unflipped,
+             T, B,
+             pdfSpec,
+             pdfTrans);
+}
+
+VSNRAY_FUNC
+inline vec3 evalMatteMaterial(const dco::Material &mat,
+                              const DeviceObjectRegistry &onDevice,
+                              const dco::AttributeRec &attribs,
+                              float3 objPos,
+                              unsigned primID,
+                              const vec3 Ng, const vec3 Ns,
+                              const vec3 Ng_unflipped,
+                              const vec3 T, const vec3 B,
+                              const vec3 viewDir, const vec3 lightDir,
+                              float *pdf = nullptr)
+{
+  const vec3 color = getColorMatte(mat, onDevice, attribs, objPos, primID).xyz();
+  vec3 diffuseBRDF = color * Fd_Lambert();
+  if (pdf != nullptr) {
+    *pdf = fmaxf(0.f,dot(Ns,lightDir)) * constants::inv_pi<float>();
+  }
+  return diffuseBRDF;
+}
+
+VSNRAY_FUNC
 inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
                                         const DeviceObjectRegistry &onDevice,
                                         const dco::AttributeRec &attribs,
                                         float3 objPos,
                                         unsigned primID,
                                         const vec3 Ng, const vec3 Ns,
+                                        const vec3 Ng_unflipped,
                                         const vec3 T, const vec3 B,
                                         const vec3 viewDir, const vec3 lightDir,
-                                        const vec3 lightIntensity)
+                                        float *pdf = nullptr)
 {
   const float metallic = getF(
       mat.asPhysicallyBased.metallic, onDevice, attribs, objPos, primID);
@@ -852,6 +1075,9 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
   const float clearcoatRoughness = getF(
       mat.asPhysicallyBased.clearcoatRoughness, onDevice, attribs, objPos, primID);
 
+  const float transmission = getF(
+      mat.asPhysicallyBased.transmission, onDevice, attribs, objPos, primID);
+
   const float ior = mat.asPhysicallyBased.ior;
 
   vec3 sheenColor = getRGBA(
@@ -859,8 +1085,13 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
   const float sheenRoughness = getF(
       mat.asPhysicallyBased.sheenRoughness, onDevice, attribs, objPos, primID);
 
-  const float alpha = roughness * roughness;
-  const float clearcoatAlpha = clearcoatRoughness * clearcoatRoughness;
+  const float perceptualRoughness = mapRoughness(roughness);
+  const float perceptualClearcoatRoughness = mapRoughness(clearcoatRoughness);
+  const float perceptualSheenRoughness = mapRoughness(sheenRoughness);
+
+  const float alpha = perceptualRoughness * perceptualRoughness;
+  const float clearcoatAlpha = perceptualClearcoatRoughness * perceptualClearcoatRoughness;
+  const float sheenAlpha = perceptualSheenRoughness * perceptualSheenRoughness;
 
   // anisotropic basis:
   const float2 rotation(cosf(anisotropyRotation), sinf(anisotropyRotation));
@@ -892,32 +1123,33 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
   vec3 F = F_Schlick(VdotH, f0);
 
   // Diffuse:
-//vec3 diffuseBRDF = diffuseColor * Fd_Lambert();
-  vec3 diffuseBRDF = diffuseColor * Fd_Burley(NdotV, NdotL, LdotH, alpha);
+//vec3 diffuseBRDF = (1.f-F) * diffuseColor * Fd_Lambert();
+  vec3 diffuseBRDF = (1.f-F) * diffuseColor * Fd_Burley(NdotV, NdotL, LdotH, alpha);
+
+  bool entering = dot(Ng,viewDir) > 0.f;
+  float eta_i = entering ? 1.0f : ior;
+  float eta_t = entering ? ior : 1.0f;
 
   // GGX microfacet distribution
+  bool anisotropicSpecular = false;
+  float at = alpha, ab = alpha;
   float D = 0.f;
-  if (length(anisotropicT) > EPS && length(anisotropicB) > EPS) {
-    float at = max(alpha * (1.f + anisotropyStrength), 0.001f);
-    float ab = max(alpha * (1.f - anisotropyStrength), 0.001f);
+  if (anisotropyStrength > 0.f && length(anisotropicT) > EPS
+        && length(anisotropicB) > EPS) {
+    anisotropicSpecular = true;
+    float aspect = sqrtf(1.f - anisotropyStrength * 0.9f);
+    at = max(alpha / aspect, 0.001f);
+    ab = max(alpha * aspect, 0.001f);
     D = D_GGX_Anisotropic(NdotH, TdotH, BdotH, at, ab);
   } else {
     D = D_GGX(NdotH, alpha, EPS);
   }
 
-#if 1
   // Masking-shadowing term integrated (and simplified into) V
   // also allows us to toy with different variants of V
 //float V = V_SmithGGX(NdotV, NdotL, alpha);
   float V = V_SmithGGXCorrelated(NdotV, NdotL, alpha);
   vec3 specularBRDF = F * D * V;
-#else
-  // Masking-shadowing term
-  float G = G_SmithGGX(NdotL, NdotV, alpha);
-
-  float denom = 4.f * NdotV * NdotL;
-  vec3 specularBRDF = (F * D * G) / max(EPS,denom);
-#endif
 
   // Clearcoat
   float Dc = D_GGX(NdotH, clearcoatAlpha, EPS);
@@ -926,15 +1158,81 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
   float Frc = (Dc * Vc) * Fc;
 
   // (Charlie) sheen
-  float sheenAlphaInv = 0.f;
-  if (sheenRoughness > 0.f)
-    sheenAlphaInv = 1.f/sheenRoughness;
+  float sheenAlphaInv = 1.f/sheenAlpha;
   float cos2h = NdotH * NdotH;
   float sin2h = fmaxf(1.f - cos2h, 0.0078125f);
-  vec3 Ds = sheenColor *
+  float Ds =
       ((2.f + sheenAlphaInv) * powf(sin2h, sheenAlphaInv * 0.5f) / (constants::two_pi<float>()));
+  float Vs = 1.f / (4.f * (NdotL + NdotV - NdotL * NdotV));
+  vec3 sheenBRDF = sheenColor * Ds * Vs;
+  // estimate directional sheen albedo to attenuate the base layer
+  // (energy conservation)
+  float Es = rgb_to_luminance(sheenColor) * pow5(1-NdotV);
 
-  return (((diffuseBRDF + specularBRDF * (1.f - Fc)) * (1.f - Fc) + Frc) + Ds) * lightIntensity * NdotL;
+  if (pdf != nullptr) {
+    const float fClear = clearcoat * 0.04f;
+    const float baseEnergy = 1.f-fClear;
+
+    const float fSheen = rgb_to_luminance(sheenColor);
+    const float sheenEnergy = baseEnergy * (1.f-fSheen);
+
+    const float fSpec = rgb_to_luminance(F);
+    const float remainingEnergy = sheenEnergy * (1.f-fSpec);
+
+    float wDiff  = rgb_to_luminance(diffuseColor) * remainingEnergy * (1.f-transmission);
+    float wSheen = baseEnergy * fSheen;
+    float wSpec  = sheenEnergy * fSpec;
+    float wTrans = remainingEnergy * transmission;
+    float wClear = fClear;
+    float wSum   = wDiff + wSpec + wTrans + wClear + wSheen;
+
+    // TODO: CDF sampling if we have multiple lobes
+    float pDiff  = wSum > 0.f ? wDiff  / wSum : 0.0f;
+    float pSpec  = wSum > 0.f ? wSpec  / wSum : 0.25f;
+    float pTrans = wSum > 0.f ? wTrans / wSum : 0.5f;
+    float pClear = wSum > 0.f ? wClear / wSum : 0.75f;
+    float pSheen = 1.f - pDiff - pSpec - pTrans - pClear;
+
+    float pdfDiff = fmaxf(0.f,dot(Ns,lightDir)) * constants::inv_pi<float>();
+
+    float pdfSpec = 0.f, pdfTrans = 0.f;
+    pdfGGXVNDF(lightDir,
+               viewDir,
+               anisotropicSpecular,
+               at, ab,
+               eta_i, eta_t,
+               Ng, Ns,
+               Ng_unflipped,
+               anisotropicT, anisotropicB,
+               pdfSpec,
+               pdfTrans);
+
+    float pdfClear = 0.f;
+    float ceta_i = entering ? 1.0f : 1.5f;
+    float ceta_t = entering ? 1.5f : 1.0f;
+    pdfGGXVNDF(lightDir,
+               viewDir,
+               clearcoatAlpha,
+               ceta_i,
+               ceta_t,
+               Ng, Ns,
+               Ng_unflipped,
+               pdfClear);
+
+    float pdfSheen = Ds / (4.f * VdotH);
+
+    *pdf = pDiff*pdfDiff + pSpec*pdfSpec + pTrans*pdfTrans + pClear*pdfClear
+                + pSheen*pdfSheen;
+  }
+
+  // outer layer: clear coat reflects Frc, transmits (1-Fc) into the
+  //              clear coat layer, _and_ transmits (1-Fc) back out
+  //              after internal reflection (hence, pow2(1-Fc) ! )
+  // sheen layer: reflects Es and passes (1-Es) through the base
+  // inner layer: receives remaining energy for standard diffuse/specular
+  vec3 baseLayer = (diffuseBRDF + specularBRDF) * (1.f - Es);
+  vec3 innerLayer = sheenBRDF + baseLayer;
+  return innerLayer * pow2(1.f - Fc) + Frc;
 }
 
 VSNRAY_FUNC
@@ -944,82 +1242,451 @@ inline vec3 evalMaterial(const dco::Material &mat,
                          float3 objPos,
                          unsigned primID,
                          const vec3 Ng, const vec3 Ns,
+                         const vec3 Ng_unflipped,
                          const vec3 T, const vec3 B,
                          const vec3 viewDir, const vec3 lightDir,
-                         const vec3 lightIntensity)
+                         float *pdf = nullptr)
 {
-  vec3 shadedColor{0.f, 0.f, 0.f};
+  vec3 materialColor{0.f, 0.f, 0.f};
   if (mat.type == dco::Material::Matte) {
-    vec4f color = getColor(mat, onDevice, attribs, objPos, primID);
-
-    shade_record<float> sr;
-    sr.normal = Ns;
-    sr.geometric_normal = Ng;
-    sr.view_dir = viewDir;
-    sr.tex_color = float3(1.f);
-    sr.light_dir = normalize(lightDir);
-    sr.light_intensity = lightIntensity;
-
-    matte<float> vmat;
-    vmat.cd() = from_rgb(color.xyz());
-    vmat.kd() = 1.f;
-
-    shadedColor = to_rgb(vmat.shade(sr));
+    materialColor = evalMatteMaterial(mat,
+                                      onDevice,
+                                      attribs,
+                                      objPos,
+                                      primID,
+                                      Ng, Ns,
+                                      Ng_unflipped,
+                                      T, B,
+                                      viewDir, lightDir,
+                                      pdf);
   } else if (mat.type == dco::Material::PhysicallyBased) {
-    shadedColor = evalPhysicallyBasedMaterial(mat,
-                                              onDevice,
-                                              attribs,
-                                              objPos,
-                                              primID,
-                                              Ng, Ns,
-                                              T, B,
-                                              viewDir, lightDir,
-                                              lightIntensity);
+    materialColor = evalPhysicallyBasedMaterial(mat,
+                                                onDevice,
+                                                attribs,
+                                                objPos,
+                                                primID,
+                                                Ng, Ns,
+                                                Ng_unflipped,
+                                                T, B,
+                                                viewDir, lightDir,
+                                                pdf);
   }
-  return shadedColor;
+  return materialColor;
 }
 
-struct LightSample : light_sample<float>
+//=========================================================
+// BSDF sampling
+//=========================================================
+
+struct BSDFSample
 {
-  float3 intensity;
   float3 dir;
+  float3 f;
   float pdf;
-  float dist;
-  float dist2;
+  float cosT;
+  bool isSpecular;
 };
 
+// Heitz 2018: Sampling the GGX Distribution of Visible Normals
 VSNRAY_FUNC
-inline LightSample sampleLight(const dco::Light &light, vec3f hitPos, Random &rnd)
+inline float3 sampleGGXVNDF(float3 viewDir, // in local coordinates (0,0,1)
+                            float alpha_x,
+                            float alpha_y,
+                            float U1,
+                            float U2)
 {
-  LightSample result;
-  light_sample<float> ls;
-  if (light.type == dco::Light::Point) {
-    ls = light.asPoint.sample(hitPos, rnd);
-    ls.intensity = light.asPoint.intensity(hitPos);
-  } else if (light.type == dco::Light::Quad) {
-    ls = light.asQuad.sample(hitPos, rnd);
-    ls.intensity = light.asQuad.intensity(hitPos);
-  } else if (light.type == dco::Light::Directional) {
-    ls = light.asDirectional.sample(hitPos, rnd);
-    ls.intensity = light.asDirectional.intensity(hitPos);
-  } else if (light.type == dco::Light::Spot) {
-    ls = light.asSpot.sample(hitPos, rnd);
-    ls.intensity = light.asSpot.intensity(ls.dir);
-  } else if (light.type == dco::Light::HDRI) {
-    ls = light.asHDRI.sample(hitPos, rnd);
-    ls.intensity = light.asHDRI.intensity(ls.dir);
+  // transforming the view direction to the hemisphere configuration
+  float3 Vh = normalize(viewDir*float3(alpha_x,alpha_y,1.f));
+  // orthonormal basis (with special case if cross product is zero)
+  float lensq = Vh.x*Vh.x + Vh.y*Vh.y;
+  float3 T1 = lensq > 0.f ? float3(-Vh.y,Vh.x,0.f)/sqrtf(lensq) : float3(1,0,0);
+  float3 T2 = cross(Vh,T1);
+  // parameterization of the projected area
+  float r = sqrtf(U1);
+  float phi = constants::two_pi<float>() * U2;
+  float t1 = r * cosf(phi);
+  float t2 = r * sinf(phi);
+  float s = 0.5f * (1.f + Vh.z);
+  t2 = (1.f-s) * sqrtf(fmaxf(0.f,1.f-t1*t1)) + s * t2;
+  // reprojection onto hemisphere
+  float3 Nh = t1*T1 + t2*T2 + sqrtf(1.f-t1*t1-t2*t2) * Vh;
+  // transforming the normal back to the ellipsoid configuration
+  float3 Ne = normalize(float3(Nh.x*alpha_x,Nh.y*alpha_y,fmaxf(0.f,Nh.z)));
+  return Ne;
+}
+
+VSNRAY_FUNC
+inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
+                                                const DeviceObjectRegistry &onDevice,
+                                                const dco::AttributeRec &attribs,
+                                                vec3f objPos,
+                                                unsigned primID,
+                                                const vec3 Ng, const vec3 Ns,
+                                                const vec3 Ng_unflipped,
+                                                const vec3 T, const vec3 B,
+                                                const vec3 viewDir,
+                                                Random &rnd)
+{
+  const float metallic = getF(
+      mat.asPhysicallyBased.metallic, onDevice, attribs, objPos, primID);
+  const float roughness = getF(
+      mat.asPhysicallyBased.roughness, onDevice, attribs, objPos, primID);
+
+  const float anisotropyStrength = getF(
+      mat.asPhysicallyBased.anisotropyStrength, onDevice, attribs, objPos, primID);
+  const float2 anisotropyDirection = getUV(
+      mat.asPhysicallyBased.anisotropyDirection, onDevice, attribs, objPos, primID);
+  const float anisotropyRotation = getF(
+      mat.asPhysicallyBased.anisotropyRotation, onDevice, attribs, objPos, primID);
+
+  const float clearcoat = getF(
+      mat.asPhysicallyBased.clearcoat, onDevice, attribs, objPos, primID);
+  const float clearcoatRoughness = getF(
+      mat.asPhysicallyBased.clearcoatRoughness, onDevice, attribs, objPos, primID);
+
+  const float transmission = getF(
+      mat.asPhysicallyBased.transmission, onDevice, attribs, objPos, primID);
+
+  const float ior = mat.asPhysicallyBased.ior;
+
+  vec3 sheenColor = getRGBA(
+      mat.asPhysicallyBased.sheenColor, onDevice, attribs, objPos, primID).xyz();
+  const float sheenRoughness = getF(
+      mat.asPhysicallyBased.sheenRoughness, onDevice, attribs, objPos, primID);
+
+  const float perceptualRoughness = mapRoughness(roughness);
+  const float perceptualClearcoatRoughness = mapRoughness(clearcoatRoughness);
+  const float perceptualSheenRoughness = mapRoughness(sheenRoughness);
+
+  const float alpha = perceptualRoughness * perceptualRoughness;
+  const float clearcoatAlpha = perceptualClearcoatRoughness * perceptualClearcoatRoughness;
+  const float sheenAlpha = perceptualSheenRoughness * perceptualSheenRoughness;
+
+  // anisotropic basis:
+  const float2 rotation(cosf(anisotropyRotation), sinf(anisotropyRotation));
+  float2 direction = anisotropyDirection;
+  direction = mat2(rotation.x, rotation.y, -rotation.y, rotation.x) * normalize(direction);
+  const mat3 TBN(T,B,Ns);
+  const float3 anisotropicT = normalize(TBN * float3(direction, 0.f));
+  const float3 anisotropicB = normalize(cross(Ns, anisotropicT));
+
+  constexpr float EPS = 1e-14f;
+  const float NdotV = fmaxf(EPS,dot(Ns,viewDir));
+
+  // Get baseColor:
+  vec3 baseColor = getRGBA(
+      mat.asPhysicallyBased.baseColor, onDevice, attribs, objPos, primID).xyz();
+
+  // Metallic materials don't reflect diffusely:
+  vec3 diffuseColor = lerp_r(baseColor, vec3f(0.f), metallic);
+
+  // Fresnel
+  vec3 f0 = lerp_r(vec3(pow2((1.f-ior)/(1.f+ior))), baseColor, metallic);
+  vec3 F = F_Schlick(NdotV, f0);
+
+  BSDFSample result;
+
+  const float fClear = clearcoat * 0.04f;
+  const float baseEnergy = 1.f-fClear;
+
+  const float fSheen = rgb_to_luminance(sheenColor);
+  const float sheenEnergy = baseEnergy * (1.f-fSheen);
+
+  const float fSpec = rgb_to_luminance(F);
+  const float remainingEnergy = sheenEnergy * (1.f-fSpec);
+
+  float wDiff  = rgb_to_luminance(diffuseColor) * remainingEnergy * (1.f-transmission);
+  float wSheen = baseEnergy * fSheen;
+  float wSpec  = sheenEnergy * fSpec;
+  float wTrans = remainingEnergy * transmission;
+  float wClear = fClear;
+  float wSum   = wDiff + wSpec + wTrans + wClear + wSheen;
+
+  // TODO: CDF sampling if we have multiple lobes
+  float pDiff  = wSum > 0.f ? wDiff  / wSum : 0.0f;
+  float pSpec  = wSum > 0.f ? wSpec  / wSum : 0.25f;
+  float pTrans = wSum > 0.f ? wTrans / wSum : 0.5f;
+  float pClear = wSum > 0.f ? wClear / wSum : 0.75f;
+  float pSheen = 1.f - pDiff - pSpec - pTrans - pClear;
+
+  auto w = faceforward(Ns, viewDir, Ng);
+  auto v = fabsf(w.x) > fabsf(w.y) ? normalize(vec3(-w.z,0.f,w.x))
+                                   : normalize(vec3(0.f,w.z,-w.y));
+  auto u = cross(v,w);
+
+  float lobe = rnd();
+
+  // transform viewDir into local coordinate system
+  mat3 basis(u,v,w);
+  float3 V = transpose(basis)*viewDir;
+
+  bool entering = dot(Ng,viewDir) > 0.f;
+  float eta_i = entering ? 1.0f : ior;
+  float eta_t = entering ? ior : 1.0f;
+
+  float eta = entering ? 1.f/ior : ior;
+
+  bool anisotropicSpecular = false;
+  float at = alpha, ab = alpha;
+  if (anisotropyStrength > 0.f && length(anisotropicT) > EPS
+        && length(anisotropicB) > EPS) {
+    anisotropicSpecular = true;
+    float aspect = sqrtf(1.f - anisotropyStrength * 0.9f);
+    at = max(alpha / aspect, 0.001f);
+    ab = max(alpha * aspect, 0.001f);
   }
 
-  result.intensity = ls.intensity;
-  result.dir = ls.dir;
-  result.pdf = ls.pdf;
-  result.dist = ls.dist;
-
-  if (light.type == dco::Light::Directional
-    ||light.type == dco::Light::HDRI) {
-    result.dist2 = 1.f; // infinite lights are not attenuated by distance!
+  result.isSpecular = false;
+  float pdfSheen = 0.f;
+  if (lobe < pDiff) {
+    auto sp = cosine_sample_hemisphere(rnd(),rnd());
+    result.dir = normalize(sp.x*u+sp.y*v+sp.z*w);
+  } else if (lobe < pDiff + pSpec) {
+    // GGX sampling (Heitz 2018):
+    float3 Ne = sampleGGXVNDF(V,at,ab,rnd(),rnd());
+    // reflect along the microfacet normal transformed back to global space:
+    result.dir = reflect(viewDir,basis*Ne);
+  } else if (lobe < pDiff + pSpec + pTrans) {
+    float3 Ne = sampleGGXVNDF(V,alpha,alpha,rnd(),rnd());
+    if (dot(V,Ne) < 0.f) Ne = -Ne;
+    result.dir = refract(viewDir,basis*Ne,eta_t/eta_i);
+    if (length(result.dir) < 1e-4f) { // TIR
+      result.dir = reflect(viewDir,basis*Ne);
+    }
+  } else if (lobe < pDiff + pSpec + pTrans + pSheen) {
+    float e = sheenAlpha / (1.f + 2.f * sheenAlpha);
+    float sint = powf(rnd(), e);
+    float cost = sqrtf(fmaxf(0.f, 1.f-sint*sint));
+    float phi  = constants::two_pi<float>() * rnd();
+    float3 H(sint * cosf(phi),
+             sint * sinf(phi),
+             cost);
+    // in local (0,0,1) coordinates:
+    float3 L = 2.f * dot(V,H) * H-V;
+    float NdotL = L.z;
+    float NdotV = V.z;
+    if (NdotL <= 0.f || NdotV <= 0.f) {
+      result.dir = float3(0.f);
+    } else {
+      result.dir = basis*L;
+      float VdotH = fmaxf(EPS,dot(V,H));
+      float invSheenAlpha = 1.f/sheenAlpha;
+      float D
+          = (2.f+invSheenAlpha) / constants::two_pi<float>() * powf(sint,invSheenAlpha);
+      pdfSheen = D / (4.f * VdotH);
+    }
   } else {
-    result.dist2 = ls.dist*ls.dist;
+    float3 Ne = sampleGGXVNDF(V,clearcoatAlpha,clearcoatAlpha,rnd(),rnd());
+    result.dir = reflect(viewDir,basis*Ne);
+  }
+
+  float pdfDiff = fmaxf(0.f,dot(Ns,result.dir)) * constants::inv_pi<float>();
+
+  float pdfSpec = 0.f, pdfTrans = 0.f;
+  pdfGGXVNDF(result.dir,
+             viewDir,
+             anisotropicSpecular,
+             at, ab,
+             eta_i, eta_t,
+             Ng, Ns,
+             Ng_unflipped,
+             anisotropicT, anisotropicB,
+             pdfSpec,
+             pdfTrans);
+
+  float pdfClear = 0.f;
+  float ceta_i = entering ? 1.0f : 1.5f;
+  float ceta_t = entering ? 1.5f : 1.0f;
+  pdfGGXVNDF(result.dir,
+             viewDir,
+             clearcoatAlpha,
+             ceta_i,
+             ceta_t,
+             Ng, Ns,
+             Ng_unflipped,
+             pdfClear);
+
+  result.pdf = pDiff*pdfDiff + pSpec*pdfSpec + pTrans*pdfTrans + pClear*pdfClear
+                + pSheen*pdfSheen;
+
+  result.f = evalPhysicallyBasedMaterial(mat,
+                                         onDevice,
+                                         attribs,
+                                         objPos,
+                                         primID,
+                                         Ng, Ns,
+                                         Ng_unflipped,
+                                         T, B,
+                                         viewDir, result.dir);
+
+  result.cosT = fmaxf(0.f,dot(Ns,result.dir));
+
+  return result;
+}
+
+VSNRAY_FUNC
+inline BSDFSample sampleMaterial(const dco::Material &mat,
+                                 const DeviceObjectRegistry &onDevice,
+                                 const dco::AttributeRec &attribs,
+                                 vec3f objPos,
+                                 unsigned primID,
+                                 const vec3 Ng, const vec3 Ns,
+                                 const vec3 Ng_unflipped,
+                                 const vec3 T, const vec3 B,
+                                 const vec3 viewDir,
+                                 Random &rnd)
+{
+  BSDFSample result;
+  if (mat.type == dco::Material::Matte) {
+    auto w = faceforward(Ns, viewDir, Ng);
+    auto v = fabsf(w.x) > fabsf(w.y) ? normalize(vec3(-w.z,0.f,w.x))
+                                     : normalize(vec3(0.f,w.z,-w.y));
+    auto u = cross(v,w);
+    auto sp = cosine_sample_hemisphere(rnd(), rnd());
+    result.dir = normalize(sp.x*u+sp.y*v+sp.z*w);
+    result.pdf = fmaxf(0.f,dot(Ns,result.dir)) * constants::inv_pi<float>();
+    result.f = evalMatteMaterial(mat,
+                                 onDevice,
+                                 attribs,
+                                 objPos,
+                                 primID,
+                                 Ng, Ns,
+                                 Ng_unflipped,
+                                 T, B,
+                                 viewDir,
+                                 result.dir);
+    result.cosT = fmaxf(0.f,dot(Ns,result.dir));
+  } else if (mat.type == dco::Material::PhysicallyBased) {
+    result = samplePhysicallyBasedMaterial(mat,
+                                           onDevice,
+                                           attribs,
+                                           objPos,
+                                           primID,
+                                           Ng, Ns,
+                                           Ng_unflipped,
+                                           T, B,
+                                           viewDir,
+                                           rnd);
+  }
+
+  return result;
+}
+
+//=========================================================
+// Light sampling
+//=========================================================
+
+using LightSample = dco::LightSample;
+
+VSNRAY_FUNC
+inline LightSample sampleLight(const DeviceObjectRegistry &onDevice,
+                               const dco::LightRef &lightRef,
+                               vec3f hitPos, Random &rnd)
+{
+  dco::Light light = onDevice.lights[lightRef.lightID];
+
+  mat4 xfm = mat4::identity();
+  if (dco::validHandle(lightRef.instID))
+    xfm = onDevice.instances[lightRef.instID].xfms[0];
+
+  LightSample result;
+  if (light.type == dco::Light::Point) {
+    float4 pos(light.asPoint.position,1.f);
+    pos = xfm * pos;
+    light.asPoint.position = pos.xyz();
+    result = light.asPoint.sample(hitPos, rnd);
+  } else if (light.type == dco::Light::Quad) {
+    float4 v1(light.asQuad.geometry().v1, 1.f);
+    float3 e1 = light.asQuad.geometry().e1;
+    float3 e2 = light.asQuad.geometry().e2;
+    v1 = xfm * v1;
+    mat3 LU = top_left(xfm);
+    e1 = LU * e1;
+    e2 = LU * e2;
+    light.asQuad.geometry().v1 = v1.xyz();
+    light.asQuad.geometry().e1 = e1;
+    light.asQuad.geometry().e2 = e2;
+    result = light.asQuad.sample(hitPos, rnd);
+  } else if (light.type == dco::Light::Directional) {
+    float3 dir = light.asDirectional.direction();
+    mat3 LU = top_left(xfm);
+    light.asDirectional.set_direction(LU * dir);
+    result = light.asDirectional.sample(hitPos, rnd);
+  } else if (light.type == dco::Light::Spot) {
+    float4 pos(light.asSpot.position, 1.f);
+    float3 dir = light.asSpot.direction;
+    pos = xfm * pos;
+    mat3 LU = top_left(xfm);
+    light.asSpot.position = pos.xyz();
+    light.asSpot.direction = LU * dir;
+    result = light.asSpot.sample(hitPos, rnd);
+  } else if (light.type == dco::Light::HDRI) {
+    result = light.asHDRI.sample(hitPos, rnd);
+    // TODO: xfm
+  } else if (light.type == dco::Light::Geometry) {
+    // implement this here b/c of circular dependency on struct
+    // DeviceObjectRegistry, and on getEmission():
+    const dco::Geometry &geom = onDevice.geometries[light.asGeometry.geomID];
+    const dco::Material &mat = onDevice.materials[light.asGeometry.matID];
+
+    unsigned primID = uniformSampleOneLight(rnd, geom.primitives.len);
+
+    float3 samplePos, Ng;
+    float2 uv{0.f};
+    float A_prim;
+
+    if (geom.type == dco::Geometry::Triangle) {
+      auto triangle = geom.as<dco::Triangle>(primID);
+      float3 v1 = (xfm * float4(triangle.v1,1.f)).xyz();
+      float3 v2 = (xfm * float4(triangle.v1+triangle.e1,1.f)).xyz();
+      float3 v3 = (xfm * float4(triangle.v1+triangle.e2,1.f)).xyz();
+      float3 e1 = v2-v1;
+      float3 e2 = v3-v1;
+
+      float u1 = rnd(), u2 = rnd();
+      uv.x = 1.f - sqrtf(u1);
+      uv.y = u2 * sqrtf(u1);
+      samplePos = (1.f - uv.x - uv.y) * v1 + uv.x * v2 + uv.y * v3;
+      Ng = normalize(cross(e1,e2));
+      A_prim = area(dco::Triangle(v1,e1,e2));
+    }
+    else if (geom.type == dco::Geometry::Sphere) {
+      auto sphere = geom.as<dco::Sphere>(primID);
+      float3 center = (xfm * float4(sphere.center,1.f)).xyz();
+      // TODO: transform
+      float u1 = rnd(), u2 = rnd();
+      float3 unitPos = uniform_sample_sphere(u1,u2);
+      uv = toUV(unitPos);
+      samplePos = center + sphere.radius * unitPos;
+      Ng = unitPos;
+      A_prim = area(sphere);
+    }
+    else {
+      result.dir = float3(0,0,0);
+      result.Nl = float3(0,0,0);
+      result.pdf = 0.f;
+      result.dist = 0.f;
+      return result;
+    }
+
+    result.dir = samplePos - hitPos;
+    result.Nl = Ng;
+    result.dist = length(result.dir);
+
+    dco::AttributeRec attribs = getAttributes(geom,
+                                              dco::createInstance(),
+                                              samplePos,
+                                              float3{}, // TODO: worldNormal
+                                              float3{}, // TODO: objectPos
+                                              Ng,
+                                              primID,
+                                              uv);
+
+    float3 L = normalize(result.dir);
+    float LdotNl = fabsf(dot(-L,Ng));
+    float ld2 = result.dist*result.dist;
+    result.pdf = LdotNl > 1e-12f ? (1.f / geom.primitives.len / A_prim) * (ld2 / LdotNl) : 0.f;
+    result.Le = getEmission(mat, onDevice, attribs, samplePos, primID);
   }
 
   return result;
@@ -1048,22 +1715,11 @@ struct HitRecLight
   unsigned lightID{UINT_MAX};
 };
 
-struct HitRec
-{
-  hit_record<Ray, primitive<unsigned>> surface;
-  dco::HitRecordVolume volume;
-  HitRecLight light;
-  bool hit{false};
-  bool volumeHit{false};
-  bool lightHit{false};
-};
-
 template <bool EvalOpacity>
 VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
-    ScreenSample &ss, Ray ray,
-    const DeviceObjectRegistry &onDevice,
-    unsigned worldID,
+    Ray ray, const DeviceObjectRegistry &onDevice,
+    Random &rng, unsigned worldID,
     bool shadow)
 {
   auto hr = intersectSurfaces(ray, onDevice.TLSs[worldID], shadow);
@@ -1080,7 +1736,7 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
                                               inst,
                                               float3{}, // TODO: worldPos
                                               float3{}, // TODO: worldNormal
-                                              float3{}, // TODO: objectNormal
+                                              float3{}, // TODO: objectPos
                                               float3{}, // TODO: objectNormal
                                               hr.prim_id,
                                               uv);
@@ -1088,7 +1744,7 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     float opacity
         = getOpacity(mat, onDevice, attribs, hr.isect_pos, hr.prim_id);
 
-    float r = ss.random();
+    float r = rng();
     if (r > opacity) {
       const float3 hitPos = ray.ori + hr.t * ray.dir;
       const float eps = epsilonFrom(hitPos, ray.dir, hr.t);
@@ -1103,10 +1759,9 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
 
 VSNRAY_FUNC
 inline dco::HitRecordVolume sampleFreeFlightDistanceAllVolumes(
-    ScreenSample &ss, Ray ray, unsigned worldID,
-    DeviceObjectRegistry onDevice) {
+    Ray ray, unsigned worldID, const DeviceObjectRegistry &onDevice, Random &rng) {
 
-  ray.prd = &ss.random;
+  ray.prd = &rng;
   return intersectVolumes(ray, onDevice.TLSs[worldID]);
 }
 
@@ -1122,18 +1777,48 @@ inline dco::Light getLight(const dco::LightRef *lightRefs, unsigned lightID,
 }
 
 VSNRAY_FUNC
-inline HitRecLight intersectLights(ScreenSample &ss, const Ray &ray, unsigned worldID,
-    const DeviceObjectRegistry &onDevice)
+inline HitRecLight intersectLights(const Ray &ray, unsigned worldID,
+    const DeviceObjectRegistry &onDevice, unsigned bounceID)
 {
   HitRecLight hr;
   dco::World world = onDevice.worlds[worldID];
+  bool lightVisible = false;
   for (unsigned lightID=0; lightID<world.numLights; ++lightID) {
     const dco::Light &light = getLight(world.allLights, lightID, onDevice);
-    if (light.type == dco::Light::Quad && light.visible) {
+    if (bounceID == 0 && !light.visible) continue;
+    if (light.type == dco::Light::HDRI) {
+      HitRecLight hrl = {};
+      hrl.hit = true;
+      hrl.t = FLT_MAX;
+      lightVisible = light.visible;
+      if (hrl.hit && hrl.t < hr.t
+          || !hr.hit
+          // if we have more than one HDRI, we have to pick an arbitrary
+          // one but prefer visible over invisible lights:
+          || (hrl.t == hr.t &&  (light.visible && !lightVisible))) {
+        hr.hit = true;
+        hr.t = FLT_MAX;
+        hr.lightID = lightID;
+      }
+    } else if (light.type == dco::Light::Quad) {
       auto hrl = intersect(ray, light.asQuad.geometry());
+      float3 Nl = get_normal(hrl,light.asQuad.geometry());
+      if (light.asQuad.side == dco::Light::Front && dot(Nl,ray.dir) > 0.f) continue;
+      if (light.asQuad.side == dco::Light::Back && dot(Nl,ray.dir) < 0.f) continue;
       if (hrl.hit && hrl.t < hr.t) {
         hr.hit = true;
         hr.t = hrl.t;
+        lightVisible = light.visible;
+        hr.lightID = lightID;
+      }
+    } else if (light.type == dco::Light::Point) {
+      if (light.asPoint.radius < FLT_MIN) continue; // delta light
+      basic_sphere<float> sph(light.asPoint.position,light.asPoint.radius);
+      auto hrl = intersect(ray, sph);
+      if (hrl.hit && hrl.t < hr.t) {
+        hr.hit = true;
+        hr.t = hrl.t;
+        lightVisible = light.visible;
         hr.lightID = lightID;
       }
     }
@@ -1141,20 +1826,74 @@ inline HitRecLight intersectLights(ScreenSample &ss, const Ray &ray, unsigned wo
   return hr;
 }
 
-VSNRAY_FUNC
-inline HitRec intersectAll(ScreenSample &ss, const Ray &ray, unsigned worldID,
-    const DeviceObjectRegistry &onDevice, bool shadow)
+//=========================================================
+// Main closest intersection function
+//=========================================================
+
+struct HitRec
 {
+  enum Type { Surface, Volume, Light, None, } type;
+  float t;
+  float3 localHitPos;
+  unsigned primID;
+  unsigned objID;
+  unsigned instID;
+  union {
+    struct {
+      float u, v;
+    } asSurface;
+    struct {
+      float3 albedo;
+    } asVolume;
+    struct {
+    } asLight;
+  };
+
+  VSNRAY_FUNC inline bool hit() const
+  { return type != None; }
+};
+
+VSNRAY_FUNC
+inline HitRec intersectAll(
+    const Ray &ray, unsigned worldID,  const DeviceObjectRegistry &onDevice,
+    Random &rng, unsigned bounceID, bool shadow)
+{
+  auto surface = intersectSurfaces<1>(ray, onDevice, rng, worldID, shadow);
+  auto light   = intersectLights(ray, worldID, onDevice, bounceID/*, shadow*/);
+  auto volume  = sampleFreeFlightDistanceAllVolumes(ray, worldID, onDevice, rng/*, shadow*/);
+
   HitRec hr;
-  hr.surface = intersectSurfaces<1>(ss, ray, onDevice, worldID, shadow);
-  hr.light   = intersectLights(ss, ray, worldID, onDevice/*, shadow*/);
-  hr.volume  = sampleFreeFlightDistanceAllVolumes(ss, ray, worldID, onDevice/*, shadow*/);
-  hr.hit = hr.surface.hit || hr.volume.hit || hr.light.hit;
   // light-hit takes precedence over surface and volume (<=)
-  hr.lightHit = hr.light.hit && (!hr.surface.hit || hr.light.t <= hr.surface.t)
-                             && (!hr.volume.hit || hr.light.t <= hr.volume.t);
-  hr.volumeHit = hr.volume.hit && (!hr.surface.hit || hr.volume.t < hr.surface.t)
-                               && (!hr.light.hit || hr.volume.t < hr.light.t);
+  if (light.hit && (!surface.hit || light.t <= surface.t)
+              && (!volume.hit || light.t <= volume.t)) {
+    hr.type             = HitRec::Light;
+    hr.t                = light.t;
+    hr.localHitPos      = {}; // (TODO)
+    hr.primID           = 0u; // (TODO)
+    hr.objID            = light.lightID;
+    hr.instID           = UINT_MAX; // (TODO)
+  } else if (volume.hit && (!surface.hit || volume.t < surface.t)
+              && (!light.hit || volume.t < light.t)) {
+    hr.type             = HitRec::Volume;
+    hr.t                = volume.t;
+    hr.localHitPos      = volume.isect_pos;
+    hr.primID           = volume.primID;
+    hr.objID            = volume.localID;
+    hr.instID           = volume.instID;
+    hr.asVolume.albedo  = volume.albedo;
+  } else if (surface.hit) {
+    hr.type             = HitRec::Surface;
+    hr.t                = surface.t;
+    hr.localHitPos      = surface.isect_pos;
+    hr.primID           = surface.prim_id;
+    hr.objID            = surface.geom_id;
+    hr.instID           = surface.inst_id;
+    hr.asSurface.u      = surface.u;
+    hr.asSurface.v      = surface.v;
+  } else {
+    hr.type             = HitRec::None;
+  }
+
   return hr;
 }
 

@@ -12,6 +12,8 @@
       "khr_camera_orthographic",
       "khr_camera_perspective",
       "khr_camera_shutter",
+      "khr_camera_rolling_shutter",
+      "khr_frame_accumulation",
       "khr_frame_channel_normal",
       "khr_frame_channel_albedo",
       "khr_frame_channel_primitive_id",
@@ -50,7 +52,7 @@
   "objects": [
     {
       "type": "ANARI_RENDERER",
-      "name": "default",
+      "name": "pathtrace",
       "parameters": [
         {
           "name": "clipPlane",
@@ -61,7 +63,20 @@
             "ANARI_FLOAT32_VEC4"
           ],
           "tags": [],
+          "default": [],
           "description": "list of clip planes applied to surfaces and volumes"
+        },
+        {
+         "name": "maxBounce",
+         "types": [
+          "ANARI_INT32"
+         ],
+         "tags": [],
+         "default": [
+          7
+         ],
+         "minimum": 0,
+         "description": "total maximum number of light bounces; 0 gives direct lighting only"
         },
         {
           "name": "mode",
@@ -162,15 +177,6 @@
           "default": 1e20,
           "minimum": 0,
           "description": "ambient occlusion distance"
-        },
-        {
-          "name": "gradientShading",
-          "types": [
-            "ANARI_BOOL"
-          ],
-          "tags": [],
-          "default": false,
-          "description": "gradient-based shading for volumes"
         }
       ]
     },
@@ -229,15 +235,6 @@
           "tags": [],
           "default": 0.1,
           "description": "heat map scaling factor"
-        },
-        {
-          "name": "gradientShading",
-          "types": [
-            "ANARI_BOOL"
-          ],
-          "tags": [],
-          "default": false,
-          "description": "gradient-based shading for volumes"
         },
         {
           "name": "volumeSamplingRate",

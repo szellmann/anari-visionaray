@@ -52,6 +52,7 @@ struct Frame : public helium::BaseFrame
   void wait();
 
  private:
+  void waitOnOutstandingWorkIfNeeded();
   void checkAccumulationReset();
   bool checkTAAReset();
   void mapBuffersOnDevice();
@@ -79,22 +80,7 @@ struct Frame : public helium::BaseFrame
 
   dco::Frame vframe;
 
-  template <typename Array>
-  void *mapHostDeviceArray(Array &arr, bool onDevice=false)
-  {
-#if defined(WITH_CUDA) || defined(WITH_HIP)
-    if (!onDevice) {
-      arr.unmapDevice();
-      return (void *)arr.hostPtr();
-    } else {
-      return arr.devicePtr();
-    }
-#else
-    return arr.devicePtr();
-#endif
-  }
-
-  HostDeviceArray<uint8_t> m_pixelBuffer;
+  HostDeviceArray<uint32_t> m_pixelBuffer;
   HostDeviceArray<float> m_depthBuffer;
   HostDeviceArray<float3> m_normalBuffer;
   HostDeviceArray<float3> m_albedoBuffer;

@@ -1,6 +1,7 @@
 // Copyright 2023-2026 Stefan Zellmann
 // SPDX-License-Identifier: Apache-2.0
 
+#include "renderer/VolumeIntegration.h"
 #include "for_each.h"
 #include "Raycast_impl.h"
 
@@ -50,6 +51,8 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     gn = normalize(nxfm * gn);
     sn = normalize(nxfm * sn);
 
+    vec3f gn_unflipped = gn;
+
     dco::AttributeRec attribs = getAttributes(geom,
                                               inst,
                                               hitPos,
@@ -77,21 +80,24 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
       float3 viewDir = -ray.dir;
       auto safe_rcp = [](float f) { return f > 0.f ? 1.f/f : 0.f; };
       for (unsigned lightID=0; lightID<world.numLights; ++lightID) {
-        const dco::Light &light = getLight(world.allLights, lightID, onDevice);
+        const dco::LightRef &lightRef = world.allLights[lightID];
 
-        LightSample ls = sampleLight(light, hitPos, ss.random);
+        LightSample ls = sampleLight(onDevice, lightRef, hitPos, ss.random);
 
-        float3 brdf = evalMaterial(mat,
+        float3 lightDir = normalize(ls.dir);
+        const float NdotL = fmaxf(0.f,dot(sn,lightDir));
+
+        float3 bsdf = evalMaterial(mat,
                                    onDevice,
                                    attribs,
                                    localHitPos,
                                    hr.prim_id,
                                    gn, sn,
+                                   gn_unflipped,
                                    tng, btng,
                                    normalize(viewDir),
-                                   normalize(ls.dir),
-                                   ls.intensity * safe_rcp(ls.dist2));
-        shadedColor += brdf * safe_rcp(ls.pdf);
+                                   lightDir);
+        shadedColor += bsdf * ls.Le * NdotL * safe_rcp(ls.pdf);
       }
 
       shadedColor +=
@@ -152,11 +158,19 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     }
   }
 
+  auto hrl = intersectLights(ray, worldID, onDevice, 0);
+
   // Background
-  if (rendererState.envID >= 0 && onDevice.lights[rendererState.envID].visible) {
-    auto hdri = onDevice.lights[rendererState.envID].asHDRI;
-    result.color = over(float4(surfaceColor, surfaceAlpha),
-                        float4(hdri.intensity(ray.dir), 1.0f));
+  if (hrl.hit) {
+    auto &light = onDevice.lights[hrl.lightID];
+    float4 intensity(0.f);
+    if (light.type == dco::Light::HDRI) {
+      intensity = float4(light.asHDRI.radiance(ray.dir), 1.f);
+    } else if (light.type == dco::Light::Quad) {
+      const float3 pos = ray.ori + hrl.t * ray.dir;
+      intensity = float4(light.asQuad.radiance(pos), 1.f);
+    }
+    result.color = over(float4(surfaceColor, surfaceAlpha), intensity);
   } else {
     result.color = over(float4(surfaceColor, surfaceAlpha), bgColor);
   }
@@ -177,7 +191,14 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     localRay.ori = (invXfm * float4(ray.ori, 1.f)).xyz();
     localRay.dir = (invXfm * float4(ray.dir, 0.f)).xyz();
 
-    if (vol.field.type == dco::SpatialField::Unstructured) {
+    if (vol.type == dco::Volume::GaussianSplat) {
+      rayMarchGaussianSplats(ss,
+                             onDevice,
+                             localRay,
+                             vol,
+                             color,
+                             alpha);
+    } else if (vol.field.type == dco::SpatialField::Unstructured) {
       // Unstructured volumes: element marching
       elementMarchVolume<0>(ss,
                             onDevice,
@@ -190,7 +211,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
                             rendererState.volumeSamplingRateInv,
                             color,
                             alpha);
-    } else if (rendererState.gradientShading) {
+    } else if (vol.gradientShading) {
       // All other field types, gradient shading on:
       rayMarchVolume<1>(ss,
                         onDevice,
@@ -236,15 +257,15 @@ void VisionarayRendererRaycast::renderFrame(DevicePointer<DeviceObjectRegistry> 
                                             DevicePointer<dco::Frame> framePtr,
                                             DevicePointer<dco::Camera> camPtr,
                                             uint2 size,
-                                            VisionarayGlobalState *state,
+                                            SyncContext::SP syncContext,
                                             unsigned worldID, int frameID)
 {
 #ifdef WITH_CUDA
-  cuda::for_each(state->renderingStream, 0, size.x, 0, size.y,
+  cuda::for_each(syncContext->renderingStream, 0, size.x, 0, size.y,
 #elif defined(WITH_HIP)
-  hip::for_each(state->renderingStream, 0, size.x, 0, size.y,
+  hip::for_each(syncContext->renderingStream, 0, size.x, 0, size.y,
 #else
-  parallel::for_each(state->threadPool, 0, size.x, 0, size.y,
+  parallel::for_each(syncContext->threadPool, 0, size.x, 0, size.y,
 #endif
       [=] VSNRAY_GPU_FUNC (int x, int y) {
 

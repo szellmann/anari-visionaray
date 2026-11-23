@@ -112,20 +112,20 @@ void BezierCurve::finalize()
       vattributes[i].resize(sizeInBytes);
       vattributes[i].reset(m_vertexAttributes[i]->begin());
 
-      vgeom.vertexAttributes[i].data = vattributes[i].devicePtr();
-      vgeom.vertexAttributes[i].len = m_vertexAttributes[i]->size();
-      vgeom.vertexAttributes[i].typeInfo
+      vgeom.vertex.attributes[i].data = vattributes[i].devicePtr();
+      vgeom.vertex.attributes[i].len = m_vertexAttributes[i]->size();
+      vgeom.vertex.attributes[i].typeInfo
           = getInfo(m_vertexAttributes[i]->elementType());
     }
   }
 
   m_BVH.update((const dco::BezierCurve *)vgeom.primitives.data,
                vgeom.primitives.len,
-               0); // no spatial splits for bez. curves yet!
+               BVH_FLAG_NO_STREAM_SYNCHRONIZE); // no spatial splits for bez. curves yet!
 
   vBLS.type = dco::BLS::BezierCurve;
 #if defined(WITH_CUDA) || defined(WITH_HIP)
-  vBLS.asBezierCurve = m_BVH.deviceIndexBVH2();
+  vBLS.asBezierCurve = m_BVH.deviceCWBVH();
 #else
   vBLS.asBezierCurve = m_BVH.deviceBVH4();
 #endif

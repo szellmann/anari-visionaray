@@ -5,66 +5,17 @@
 #include "VisionarayScene.h"
 
 namespace visionaray {
-namespace dco {
-template<typename P> VSNRAY_FUNC
-inline aabb get_prim_bounds(const P &p)
-{ return get_bounds(p); }
-} // namespace dco
 
-#if defined(WITH_CUDA) || defined(WITH_HIP)
-template <typename Obj>
-__global__ static void getPrimBoundsGPU(Obj obj, aabb *bounds)
+VisionarayScene::VisionarayScene(
+    VisionarayScene::Type type, VisionarayGlobalState *state)
+  : type(type), m_state(state), m_TLS(state), m_worldTLS(state),
+    m_allLights(state->syncContext), m_BLSs(state->syncContext),
+    m_worldBLSs(state->syncContext)
 {
-  if (blockIdx.x != 0 || threadIdx.x != 0)
-    return;
-
-  *bounds = get_prim_bounds(obj);
-}
-#endif
-
-template <typename Obj>
-static aabb getPrimBounds(const Obj &obj)
-{
-#if defined(WITH_CUDA)
-  aabb *bounds;
-  CUDA_SAFE_CALL(cudaMalloc(&bounds, sizeof(aabb)));
-  getPrimBoundsGPU<<<1,1>>>(obj, bounds);
-  aabb hostBounds;
-  CUDA_SAFE_CALL(
-      cudaMemcpy(&hostBounds, bounds, sizeof(aabb), cudaMemcpyDeviceToHost));
-  CUDA_SAFE_CALL(cudaFree(bounds));
-  return hostBounds;
-#elif defined(WITH_HIP)
-  aabb *bounds;
-  HIP_SAFE_CALL(hipMalloc(&bounds, sizeof(aabb)));
-  getPrimBoundsGPU<<<1,1>>>(obj, bounds);
-  aabb hostBounds;
-  HIP_SAFE_CALL(
-      hipMemcpy(&hostBounds, bounds, sizeof(aabb), hipMemcpyDeviceToHost));
-  HIP_SAFE_CALL(hipFree(bounds));
-  return hostBounds;
-#else
-  return get_prim_bounds(obj);
-#endif
+  reset();
 }
 
-VisionaraySceneImpl::VisionaraySceneImpl(
-    VisionaraySceneImpl::Type type, VisionarayGlobalState *state)
-  : m_state(state), m_TLS(state), m_worldTLS(state)
-{
-  this->type = type;
-
-  m_bounds[0].invalidate();
-  m_bounds[1].invalidate();
-
-  if (type == World) {
-    m_worldID = deviceState()->dcos.TLSs.alloc({});
-    deviceState()->dcos.worlds.alloc(dco::createWorld());
-  }
-  m_groupID = deviceState()->dcos.groups.alloc(dco::createGroup());
-}
-
-VisionaraySceneImpl::~VisionaraySceneImpl()
+VisionarayScene::~VisionarayScene()
 {
   if (type == World) {
     deviceState()->dcos.TLSs.free(m_worldID);
@@ -73,18 +24,14 @@ VisionaraySceneImpl::~VisionaraySceneImpl()
   deviceState()->dcos.groups.free(m_groupID);
 }
 
-void VisionaraySceneImpl::commit()
+void VisionarayScene::commit()
 {
-  boundsID = !boundsID;
-  m_bounds[boundsID] = m_bounds[!boundsID];
-  m_bounds[!boundsID].invalidate();
-
   if (type == World) {
     // Build TLS
     if (!m_worldBLSs.empty()) {
       m_worldTLS.update(m_worldBLSs.devicePtr(),
                         m_worldBLSs.size(),
-                        BVH_FLAG_PREFER_FAST_BUILD);
+                        BVH_FLAG_PREFER_FAST_BUILD | BVH_FLAG_NO_STREAM_SYNCHRONIZE);
     }
 
     // Build flat list of lights
@@ -98,66 +45,54 @@ void VisionaraySceneImpl::commit()
     for (const dco::Handle &instID : m_instances) {
       if (!dco::validHandle(instID)) continue;
 
-#if defined(WITH_CUDA)
-      dco::Instance inst;
-      CUDA_SAFE_CALL(cudaMemcpy(&inst, deviceState()->onDevice.instances+instID,
-                                sizeof(inst), cudaMemcpyDefault));
-
-      if (!dco::validHandle(inst.groupID)) continue;
-      dco::Group group = deviceState()->dcos.groups[inst.groupID];
-
-      std::vector<dco::Handle> groupLights(group.numLights);
-      CUDA_SAFE_CALL(cudaMemcpy(groupLights.data(), group.lights,
-                                group.numLights*sizeof(dco::Handle),
-                                cudaMemcpyDefault));
-      for (unsigned i=0; i<group.numLights; ++i)
-        m_allLights.alloc({groupLights[i], inst.instID});
-#elif defined(WITH_HIP)
-      dco::Instance inst;
-      HIP_SAFE_CALL(hipMemcpy(&inst, deviceState()->onDevice.instances+instID,
-                              sizeof(inst), hipMemcpyDefault));
-
-      if (!dco::validHandle(inst.groupID)) continue;
-      dco::Group group = deviceState()->dcos.groups[inst.groupID];
-
-      std::vector<dco::Handle> groupLights(group.numLights);
-      HIP_SAFE_CALL(hipMemcpy(groupLights.data(), group.lights,
-                                group.numLights*sizeof(dco::Handle),
-                                hipMemcpyDefault));
-      for (unsigned i=0; i<group.numLights; ++i)
-        m_allLights.alloc({groupLights[i], inst.instID});
-#else
       const dco::Instance &inst = deviceState()->dcos.instances[instID];
 
       if (!dco::validHandle(inst.groupID)) continue;
-      dco::Group group = m_state->dcos.groups[inst.groupID];
+      dco::Group group = deviceState()->dcos.groups[inst.groupID];
 
       for (unsigned i=0; i<group.numLights; ++i)
         m_allLights.alloc({group.lights[i], inst.instID});
-#endif
     }
   } else {
     // Build TLS
     if (!m_BLSs.empty()) {
       m_TLS.update(m_BLSs.devicePtr(),m_BLSs.size(),
-                   BVH_FLAG_PREFER_FAST_BUILD);
+                   BVH_FLAG_PREFER_FAST_BUILD | BVH_FLAG_NO_STREAM_SYNCHRONIZE);
     }
   }
 
   dispatch();
 }
 
-void VisionaraySceneImpl::release()
+void VisionarayScene::release()
 {
   m_instances.clear();
   m_geometries.clear();
+  m_materials.clear();
+  m_volumes.clear();
+  m_lights.clear();
+  m_objIds.clear();
   m_BLSs.clear();
   m_worldBLSs.clear();
-  m_materials.clear();
-  m_lights.clear();
+  m_allLights.clear();
+  for (auto vlight : m_managedLights) {
+    deviceState()->dcos.lights.free(vlight.lightID);
+  }
+  m_managedLights.clear();
 }
 
-bool VisionaraySceneImpl::isValid() const
+void VisionarayScene::reset()
+{
+  release();
+
+  if (type == World) {
+    m_worldID = deviceState()->dcos.TLSs.alloc({});
+    deviceState()->dcos.worlds.alloc(dco::createWorld());
+  }
+  m_groupID = deviceState()->dcos.groups.alloc(dco::createGroup());
+}
+
+bool VisionarayScene::isValid() const
 {
   if (type == World)
     return m_worldTLS.lastRebuildTime() > m_worldTLS.lastUpdateTime();
@@ -165,45 +100,46 @@ bool VisionaraySceneImpl::isValid() const
     return m_TLS.lastRebuildTime() > m_TLS.lastUpdateTime();
 }
 
-aabb VisionaraySceneImpl::getBounds() const
+aabb VisionarayScene::getBounds()
 {
   // bounds that were valid when commit was called:
-  return m_bounds[boundsID];
+  if (type == World)
+    return m_worldTLS.getBounds();
+  else
+    return m_TLS.getBounds();
 }
 
-void VisionaraySceneImpl::attachInstance(
-    dco::Instance inst, unsigned instID, unsigned userID)
+void VisionarayScene::attachInstance(dco::Instance inst, unsigned userID)
 {
-  m_instances.set(instID, inst.instID);
-  m_objIds.set(instID, userID); // TODO: separate inst/geom
+  size_t instID = m_instances.size();
+
+  m_instances.set(instID, inst.instID, ~0u);
+  m_objIds.set(instID, userID, ~0u); // TODO: separate inst/geom
 
   if (inst.theBVH.num_nodes() == 0)
     return;
 
-  m_bounds[boundsID].insert(getPrimBounds(inst));
-
   m_worldBLSs.alloc(inst);
 }
 
-void VisionaraySceneImpl::attachSurface(
-    dco::Surface surf, dco::BLS bls, unsigned surfID, unsigned userID)
+void VisionarayScene::attachSurface(dco::Surface surf, dco::BLS bls, unsigned userID)
 {
   if (!dco::validHandle(surf.geomID))
     return;
+
+  size_t objID = m_geometries.size();
 
   dco::Geometry geom = deviceState()->dcos.geometries[surf.geomID];
 
   if (geom.primitives.len == 0)
     return;
 
-  m_bounds[boundsID].insert(getPrimBounds(geom));
-
-  m_geometries.set(surfID, geom.geomID);
-  m_objIds.set(surfID, userID);
+  m_geometries.set(objID, geom.geomID, ~0u);
+  m_objIds.set(objID, userID, ~0u);
 
   // That's the ID local to the group the volume is in
   // (this object):
-  bls.localID = surfID;
+  bls.localID = objID;
   // now add the BLS to our group:
   bls.blsID = m_BLSs.alloc(bls);
 
@@ -212,45 +148,85 @@ void VisionaraySceneImpl::attachSurface(
 
   dco::Material mat = deviceState()->dcos.materials[surf.matID];
 
-  m_materials.set(surfID, mat.matID);
+  m_materials.set(objID, mat.matID, ~0u);
+
+  if (mat.isEmissive()) {
+    dco::Light light = dco::createLight();
+    light.lightID = deviceState()->dcos.lights.alloc(light);
+    light.type = dco::Light::Geometry;
+    // these must be geom.geomID and mat.matID: surf.{geomID|matID}
+    // would be relative to this group but we need global IDs:
+    light.asGeometry.geomID = geom.geomID;
+    light.asGeometry.matID = mat.matID;
+    deviceState()->dcos.lights.update(light.lightID, light);
+    attachLight(light, ~0u);
+    m_managedLights.push_back(light);
+  }
 }
 
-void VisionaraySceneImpl::attachVolume(
-    dco::Volume vol, dco::BLS bls, unsigned volID, unsigned userID)
+void VisionarayScene::attachVolume(dco::Volume vol, dco::BLS bls, unsigned userID)
 {
-  // use bounds member, that way we don't need to reach for the GPU:
-  m_bounds[boundsID].insert(vol.bounds);
+  size_t objID = m_volumes.size();
 
-  m_volumes.set(volID, vol.volID);
-  m_objIds.set(volID, userID);
+  m_volumes.set(objID, vol.volID, ~0u);
+  m_objIds.set(objID, userID, ~0u);
 
   // That's the ID local to the group the volume is in
   // (this object):
-  bls.localID = volID;
+  bls.localID = objID;
   // now add the BLS to our group:
   bls.blsID = m_BLSs.alloc(bls);
+
+  dco::Material mat = dco::createMaterial(); // invalid!
+  if (vol.gradientShading) {
+    mat.type = dco::Material::Matte;
+    mat.asMatte.color = dco::createMaterialParamRGB();
+    mat.asMatte.color.rgb = float3(1,1,1);
+  }
+  mat.matID = deviceState()->dcos.materials.alloc(mat);
+
+  m_materials.set(objID, mat.matID, ~0u);
 }
 
-void VisionaraySceneImpl::attachLight(dco::Light light, unsigned id)
+void VisionarayScene::attachLight(dco::Light light, unsigned userID)
 {
-  m_lights.set(id, light.lightID);
+  size_t objID = m_lights.size();
+  m_lights.set(objID, light.lightID, ~0u);
 }
 
-index_bvh_ref_t<dco::BLS> VisionaraySceneImpl::refBVH()
+bvh_ref_t<dco::BLS> VisionarayScene::refBVH()
 {
   assert(type == Group);
-  return m_TLS.deviceIndexBVH2();
+  return m_TLS.deviceBVH2();
 }
 
-void VisionaraySceneImpl::dispatch()
+void VisionarayScene::copyToDevice()
+{
+  // Upload/set accessible pointers
+  m_state->onDevice.TLSs = m_state->dcos.TLSs.devicePtr();
+  m_state->onDevice.worlds = m_state->dcos.worlds.devicePtr();
+  m_state->onDevice.groups = m_state->dcos.groups.devicePtr();
+  m_state->onDevice.surfaces = m_state->dcos.surfaces.devicePtr();
+  m_state->onDevice.instances = m_state->dcos.instances.devicePtr();
+  m_state->onDevice.geometries = m_state->dcos.geometries.devicePtr();
+  m_state->onDevice.materials = m_state->dcos.materials.devicePtr();
+  m_state->onDevice.samplers = m_state->dcos.samplers.devicePtr();
+  m_state->onDevice.volumes = m_state->dcos.volumes.devicePtr();
+  m_state->onDevice.spatialFields = m_state->dcos.spatialFields.devicePtr();
+  m_state->onDevice.lights = m_state->dcos.lights.devicePtr();
+}
+
+void VisionarayScene::dispatch()
 {
   // Dispatch world
   if (type == World) {
-    deviceState()->dcos.TLSs.update(m_worldID, m_worldTLS.deviceIndexBVH2());
+    deviceState()->dcos.TLSs.update(m_worldID, m_worldTLS.deviceBVH2());
 
     dco::World world = dco::createWorld(); // TODO: move TLS and EPS in here!
-    world.numLights = m_allLights.size();
     world.allLights = m_allLights.devicePtr();
+
+    world.numLights = (unsigned)m_allLights.size();
+
     m_state->dcos.worlds.update(m_worldID, world);
   }
 
@@ -272,24 +248,11 @@ void VisionaraySceneImpl::dispatch()
     group.numObjIds = m_objIds.size();
     m_state->dcos.groups.update(m_groupID, group);
   }
-
-  // Upload/set accessible pointers
-  m_state->onDevice.TLSs = m_state->dcos.TLSs.devicePtr();
-  m_state->onDevice.groups = m_state->dcos.groups.devicePtr();
-  if (type == World) {
-    m_state->onDevice.worlds = m_state->dcos.worlds.devicePtr();
-  }
 }
 
-VisionarayGlobalState *VisionaraySceneImpl::deviceState()
+VisionarayGlobalState *VisionarayScene::deviceState()
 {
   return m_state;
-}
-
-VisionarayScene newVisionarayScene(
-    VisionaraySceneImpl::Type type, VisionarayGlobalState *state)
-{
-  return std::make_shared<VisionaraySceneImpl>(type, state);
 }
 
 } // namespace visionaray

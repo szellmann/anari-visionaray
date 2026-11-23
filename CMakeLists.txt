@@ -13,6 +13,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 project(anari_library_visionaray LANGUAGES C CXX)
 
 include(GNUInstallDirs)
+include(cmake/SetTargetArch.cmake)
 
 # build external libraries
 
@@ -21,7 +22,7 @@ add_subdirectory(external)
 # note: we're often tracking the most recent changes from ANARI-SDK
 # (on branch "next_release")
 find_package(anari 0.15.0 REQUIRED)
-find_package(visionaray 0.6.1 REQUIRED)
+find_package(visionaray 0.7.0 REQUIRED)
 
 option(ANARI_VISIONARAY_ENABLE_CUDA "Compile the CUDA device" OFF)
 set(cuda ${ANARI_VISIONARAY_ENABLE_CUDA})
@@ -40,7 +41,35 @@ endif()
 option(ANARI_VISIONARAY_ENABLE_NANOVDB "Enable NanoVDB spatial field type" ON)
 set(nanovdb ${ANARI_VISIONARAY_ENABLE_NANOVDB})
 
+set(ANARI_VISIONARAY_LIBRARY_NAME visionaray CACHE STRING
+  "ANARI library name: filename libanari_library_<name>.so and entrypoint anari_library_<name>_new_library")
+if(NOT ANARI_VISIONARAY_LIBRARY_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+  message(FATAL_ERROR
+    "ANARI_VISIONARAY_LIBRARY_NAME must be a valid C identifier (it is pasted into a symbol name): '${ANARI_VISIONARAY_LIBRARY_NAME}'")
+endif()
+
+set(ANARI_VISIONARAY_CUDA_LIBRARY_NAME visionaray_cuda CACHE STRING
+  "ANARI library name: filename libanari_library_<name>.so and entrypoint anari_library_<name>_new_library")
+if(NOT ANARI_VISIONARAY_CUDA_LIBRARY_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+  message(FATAL_ERROR
+    "ANARI_VISIONARAY_CUDA_LIBRARY_NAME must be a valid C identifier (it is pasted into a symbol name): '${ANARI_VISIONARAY_CUDA_LIBRARY_NAME}'")
+endif()
+
+set(ANARI_VISIONARAY_HIP_LIBRARY_NAME visionaray_hip CACHE STRING
+  "ANARI library name: filename libanari_library_<name>.so and entrypoint anari_library_<name>_new_library")
+if(NOT ANARI_VISIONARAY_HIP_LIBRARY_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+  message(FATAL_ERROR
+    "ANARI_VISIONARAY_HIP_LIBRARY_NAME must be a valid C identifier (it is pasted into a symbol name): '${ANARI_VISIONARAY_HIP_LIBRARY_NAME}'")
+endif()
+
 add_library(${PROJECT_NAME} SHARED)
+
+set_target_properties(${PROJECT_NAME} PROPERTIES
+  OUTPUT_NAME anari_library_${ANARI_VISIONARAY_LIBRARY_NAME})
+
+# detect and enable SIMD arch:
+set_target_arch(${PROJECT_NAME})
+
 anari_generate_queries(
   DEVICE_TARGET ${PROJECT_NAME}
   CPP_NAMESPACE visionaray
@@ -50,6 +79,8 @@ anari_generate_queries(
 
 if (cuda)
   add_library(${PROJECT_NAME}_cuda SHARED)
+  set_target_properties(${PROJECT_NAME}_cuda PROPERTIES
+    OUTPUT_NAME anari_library_${ANARI_VISIONARAY_CUDA_LIBRARY_NAME})
   anari_generate_queries(
     DEVICE_TARGET ${PROJECT_NAME}_cuda
     CPP_NAMESPACE visionaray
@@ -60,6 +91,8 @@ endif()
 
 if (hip)
   add_library(${PROJECT_NAME}_hip SHARED)
+  set_target_properties(${PROJECT_NAME}_hip PROPERTIES
+    OUTPUT_NAME anari_library_${ANARI_VISIONARAY_HIP_LIBRARY_NAME})
   anari_generate_queries(
     DEVICE_TARGET ${PROJECT_NAME}_hip
     CPP_NAMESPACE visionaray
@@ -74,7 +107,7 @@ set(SOURCES
     camera/Omnidirectional.cpp
     camera/Orthographic.cpp
     camera/Perspective.cpp
-    renderer/DirectLight.cpp
+    renderer/Pathtrace.cpp
     renderer/Raycast.cpp
     renderer/Renderer.cpp
     scene/light/Light.cpp
@@ -105,6 +138,7 @@ set(SOURCES
     scene/volume/spatial_field/Connectivity.cpp
     scene/volume/spatial_field/SpatialField.cpp
     scene/volume/spatial_field/StructuredRegularField.cpp
+    scene/volume/GaussianSplat.cpp
     scene/volume/TransferFunction1D.cpp
     scene/volume/Volume.cpp
     scene/Group.cpp
@@ -112,6 +146,7 @@ set(SOURCES
     scene/MotionTransform.cpp
     scene/World.cpp
     Object.cpp
+    SyncContext.cpp
     TimeStamp.cpp
     VisionarayDevice.cpp
     VisionarayGlobalState.cpp
@@ -121,13 +156,15 @@ set(SOURCES
 target_sources(${PROJECT_NAME} PRIVATE ${SOURCES})
 target_sources(${PROJECT_NAME} PRIVATE
   frame/Frame.cpp
-  renderer/DirectLight_impl.cpp
+  renderer/Pathtrace_impl.cpp
   renderer/Raycast_impl.cpp
   scene/volume/spatial_field/BlockStructuredField.cpp
   scene/volume/spatial_field/GridAccel.cpp
   scene/volume/spatial_field/UnstructuredField.cpp
   scene/VisionarayScene.cpp
 )
+set_source_files_properties(VisionarayLibrary.cpp PROPERTIES
+  COMPILE_DEFINITIONS ANARI_VISIONARAY_LIBRARY_NAME=${ANARI_VISIONARAY_LIBRARY_NAME})
 if(WIN32)
   target_compile_definitions(${PROJECT_NAME} PRIVATE _USE_MATH_DEFINES)
 endif()
@@ -164,7 +201,7 @@ if (cuda)
   target_sources(${PROJECT_NAME}_cuda PRIVATE ${SOURCES})
   target_sources(${PROJECT_NAME}_cuda PRIVATE
     frame/Frame.cu
-    renderer/DirectLight_impl.cu
+    renderer/Pathtrace_impl.cu
     renderer/Raycast_impl.cu
     scene/volume/spatial_field/BlockStructuredField.cu
     scene/volume/spatial_field/GridAccel.cu
@@ -173,7 +210,7 @@ if (cuda)
   )
   set_source_files_properties(
     frame/Frame.cu
-    renderer/DirectLight_impl.cu
+    renderer/Pathtrace_impl.cu
     renderer/Raycast_impl.cu
     scene/volume/spatial_field/BlockStructuredField.cu
     scene/volume/spatial_field/GridAccel.cu
@@ -181,6 +218,8 @@ if (cuda)
     scene/VisionarayScene.cu
     PROPERTIES COMPILE_FLAGS "--extended-lambda --expt-relaxed-constexpr"
   )
+  set_source_files_properties(VisionarayLibrary.cpp PROPERTIES
+    COMPILE_DEFINITIONS ANARI_VISIONARAY_CUDA_LIBRARY_NAME=${ANARI_VISIONARAY_CUDA_LIBRARY_NAME})
   target_compile_definitions(${PROJECT_NAME}_cuda PRIVATE WITH_CUDA=1)
   if(WIN32)
     target_compile_definitions(${PROJECT_NAME}_cuda PRIVATE _USE_MATH_DEFINES)
@@ -221,13 +260,15 @@ if (hip)
   target_sources(${PROJECT_NAME}_hip PRIVATE ${SOURCES})
   target_sources(${PROJECT_NAME}_hip PRIVATE
     frame/Frame.hip
-    renderer/DirectLight_impl.hip
+    renderer/Pathtrace_impl.hip
     renderer/Raycast_impl.hip
     scene/volume/spatial_field/BlockStructuredField.hip
     scene/volume/spatial_field/GridAccel.hip
     scene/volume/spatial_field/UnstructuredField.hip
     scene/VisionarayScene.hip
   )
+  set_source_files_properties(VisionarayLibrary.cpp PROPERTIES
+    COMPILE_DEFINITIONS ANARI_VISIONARAY_HIP_LIBRARY_NAME=${ANARI_VISIONARAY_HIP_LIBRARY_NAME})
   target_compile_definitions(${PROJECT_NAME}_hip PRIVATE WITH_HIP=1)
   if(WIN32)
     target_compile_definitions(${PROJECT_NAME}_hip PRIVATE _USE_MATH_DEFINES)

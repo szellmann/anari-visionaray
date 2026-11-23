@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "DeviceBVH.h"
 #include "SpatialField.h"
 #include "array/Array1D.h"
 #include "array/ObjectArray.h"
@@ -27,26 +28,20 @@ struct BlockStructuredField : public SpatialField
   HostDeviceArray<dco::Block> m_blocks;
   HostDeviceArray<float> m_scalars;
   // sampling accel
-#ifdef WITH_CUDA
-  cuda_index_bvh<dco::Block> m_samplingBVH;
-#elif defined(WITH_HIP)
-  hip_index_bvh<dco::Block> m_samplingBVH;
-#else
-  index_bvh4<dco::Block> m_samplingBVH;
-#endif
+  DeviceBVH<dco::Block> m_samplingBVH;
 
   aabb m_bounds;
 
   struct Parameters
   {
     Parameters(helium::BaseObject *observer)
-      : refinementRatio(observer)
-      , blockBounds(observer)
+      : blockOrigins(observer)
+      , blockDims(observer)
       , blockLevel(observer)
       , data(observer)
     {}
-    helium::ChangeObserverPtr<helium::Array1D> refinementRatio;
-    helium::ChangeObserverPtr<helium::Array1D> blockBounds;
+    helium::ChangeObserverPtr<helium::Array1D> blockOrigins;
+    helium::ChangeObserverPtr<helium::Array1D> blockDims;
     helium::ChangeObserverPtr<helium::Array1D> blockLevel;
     helium::ChangeObserverPtr<helium::Array1D> data;
     float3 gridOrigin{0.f, 0.f, 0.f};
