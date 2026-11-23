@@ -27,6 +27,8 @@ struct VisionarayGlobalState : public helium::BaseGlobalDeviceState
 
 #if defined(WITH_CUDA)
   cudaDeviceProp deviceProps;
+#elif defined(WITH_HIP)
+  hipDeviceProp_t deviceProps;
 #endif
 
   anari::Device anariDevice{nullptr}; // public handle of _this_ helide instance
