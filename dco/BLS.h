@@ -85,32 +85,28 @@ inline aabb get_bounds(const BLS &bls)
   // with HIP we currently assume that TLSs are built on the host, so the
   // device-resident root node is staged back via hipMemcpy on the host pass;
   // the device pass falls through to the direct node access below.
-  cwbvh_node hip_root;
+  const void *root = nullptr;
   if (bls.type == BLS::Triangle && bls.asTriangle.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asTriangle.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asTriangle.nodes();
   if (bls.type == BLS::Quad && bls.asQuad.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asQuad.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asQuad.nodes();
   else if (bls.type == BLS::Sphere && bls.asSphere.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asSphere.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asSphere.nodes();
   else if (bls.type == BLS::Cone && bls.asCone.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asCone.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asCone.nodes();
   else if (bls.type == BLS::Cylinder && bls.asCylinder.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asCylinder.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asCylinder.nodes();
   else if (bls.type == BLS::BezierCurve && bls.asBezierCurve.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asBezierCurve.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asBezierCurve.nodes();
   else if (bls.type == BLS::ISOSurface && bls.asISOSurface.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asISOSurface.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asISOSurface.nodes();
   else if (bls.type == BLS::Volume && bls.asVolume.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asVolume.nodes(), sizeof(hip_root), hipMemcpyDefault));
-  return hip_root.get_bounds();
+    root = bls.asVolume.nodes();
+  if (root) {
+    cwbvh_node hip_root;
+    HIP_SAFE_CALL(hipMemcpy(&hip_root, root, sizeof(hip_root), hipMemcpyDefault));
+    return hip_root.get_bounds();
+  }
 #else
   if (bls.type == BLS::Triangle && bls.asTriangle.num_nodes())
     return bls.asTriangle.node(0).get_bounds();

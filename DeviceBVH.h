@@ -283,6 +283,9 @@ void DeviceBVH<P>::rebuildHostBVH2(int max_allowed_leaf_size) {
     HIP_SAFE_CALL(hipMemcpyAsync(hPrimitives,m_primitives,sizeof(P)*m_numPrimitives,
                                  hipMemcpyDeviceToHost,
                                  deviceState()->syncContext->copyStream));
+    // unlike CUDA, HIP does not guarantee that a copy to pageable
+    // memory has completed on return, and the builder reads it next
+    HIP_SAFE_CALL(hipStreamSynchronize(deviceState()->syncContext->copyStream));
   } else {
     hPrimitives = (P *)m_primitives;
   }
