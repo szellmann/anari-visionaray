@@ -353,6 +353,17 @@ void Frame::renderFrame()
                                         * taa.currAlbedoBuffer.size(),
                                      cudaMemcpyDefault, state->syncContext->copyStream));
       CUDA_SAFE_CALL(cudaStreamSynchronize(state->syncContext->copyStream));
+#elif defined(WITH_HIP)
+      HIP_SAFE_CALL(hipMemcpyAsync(taa.prevBuffer.devicePtr(),
+                                   taa.currBuffer.devicePtr(),
+                                   sizeof(taa.currBuffer[0]) * taa.currBuffer.size(),
+                                   hipMemcpyDefault, state->syncContext->copyStream));
+      HIP_SAFE_CALL(hipMemcpyAsync(taa.prevAlbedoBuffer.devicePtr(),
+                                   taa.currAlbedoBuffer.devicePtr(),
+                                   sizeof(taa.currAlbedoBuffer[0])
+                                      * taa.currAlbedoBuffer.size(),
+                                   hipMemcpyDefault, state->syncContext->copyStream));
+      HIP_SAFE_CALL(hipStreamSynchronize(state->syncContext->copyStream));
 #else
       memcpy(taa.prevBuffer.devicePtr(), taa.currBuffer.devicePtr(),
           sizeof(taa.currBuffer[0]) * taa.currBuffer.size());
