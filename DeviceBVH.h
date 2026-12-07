@@ -15,7 +15,7 @@
 #elif defined(WITH_HIP)
 #include "visionaray/hip/safe_call.h"
 #if defined(__HIPCC__)
-#include "visionaray/detail/bvh/hip_bvh.h"
+#include "visionaray/detail/bvh/hip_lbvh.h"
 #endif
 #endif
 // ours
