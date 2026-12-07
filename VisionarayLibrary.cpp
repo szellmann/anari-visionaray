@@ -67,13 +67,8 @@ const char **VisionarayLibrary::getDeviceExtensions(const char * /*deviceType*/)
 #endif
 
 #define VSNRAY_LIBRARY_ENTRYPOINT(h, s, sp)                                    \
-  VSNRAY_ENTRYPOINT_EXPAND(ANARI_VISIONARAY_LIBRARY_NAME, h, s, sp)
+  VSNRAY_ENTRYPOINT_EXPAND(ANARI_VISIONARAY_HIP_LIBRARY_NAME, h, s, sp)
 
-extern "C" VISIONARAY_DEVICE_INTERFACE ANARI_DEFINE_LIBRARY_ENTRYPOINT(
-    ANARI_VISIONARAY_HIP_LIBRARY_NAME, handle, scb, scbPtr)
-{
-  return (ANARILibrary) new visionaray::VisionarayLibrary(handle, scb, scbPtr);
-}
 #else
 #ifndef ANARI_VISIONARAY_LIBRARY_NAME
 #define ANARI_VISIONARAY_LIBRARY_NAME visionaray

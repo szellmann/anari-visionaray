@@ -1579,9 +1579,17 @@ inline BSDFSample sampleMaterial(const dco::Material &mat,
 using LightSample = dco::LightSample;
 
 VSNRAY_FUNC
-inline LightSample sampleLight(const DeviceObjectRegistry &onDevice,
-                               const dco::LightRef &lightRef,
-                               vec3f hitPos, Random &rnd)
+#ifdef __HIP_DEVICE_COMPILE__
+// Out of line, this is a leaf function large enough to need long branches,
+// and the AMDGPU backend may expand those through s[30:31], the return
+// address, without saving it, so the function never returns.
+VSNRAY_FORCE_INLINE
+#else
+inline
+#endif
+LightSample sampleLight(const DeviceObjectRegistry &onDevice,
+                        const dco::LightRef &lightRef,
+                        vec3f hitPos, Random &rnd)
 {
   dco::Light light = onDevice.lights[lightRef.lightID];
 

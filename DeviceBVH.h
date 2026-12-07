@@ -15,7 +15,7 @@
 #elif defined(WITH_HIP)
 #include "visionaray/hip/safe_call.h"
 #if defined(__HIPCC__)
-#include "visionaray/detail/bvh/hip_lbvh.h"
+#include "visionaray/detail/bvh/hip_bvh.h"
 #endif
 #endif
 // ours
@@ -41,7 +41,7 @@ struct DeviceBVH
   typedef hip_bvh<P> DeviceBVH2;
   typedef bvh4<P> DeviceBVH4;
   typedef bvh8<P> DeviceBVH8;
-  typedef cwbvh<P> DeviceCWBVH;
+  typedef hip_cwbvh<P> DeviceCWBVH;
 #else
   typedef bvh<P> DeviceBVH2;
   typedef bvh4<P> DeviceBVH4;
@@ -276,13 +276,18 @@ void DeviceBVH<P>::rebuildHostBVH2(int max_allowed_leaf_size) {
     hPrimitives = (P *)m_primitives;
   }
 #elif defined(WITH_HIP)
-  hitPointerAttribute_t attributes = {};
+  hipPointerAttribute_t attributes = {};
   HIP_SAFE_CALL(hipPointerGetAttributes(&attributes,m_primitives));
-  if (attributes.memoryType == hipMemoryTypeDevice) {
+  if (attributes.type == hipMemoryTypeDevice) {
     hPrimitives = (P *)std::malloc(sizeof(P)*m_numPrimitives);
     HIP_SAFE_CALL(hipMemcpyAsync(hPrimitives,m_primitives,sizeof(P)*m_numPrimitives,
                                  hipMemcpyDeviceToHost,
                                  deviceState()->syncContext->copyStream));
+    // unlike CUDA, HIP does not guarantee that a copy to pageable
+    // memory has completed on return, and the builder reads it next
+    HIP_SAFE_CALL(hipStreamSynchronize(deviceState()->syncContext->copyStream));
+  } else {
+    hPrimitives = (P *)m_primitives;
   }
 #else
   hPrimitives = (P *)m_primitives;
@@ -303,7 +308,7 @@ void DeviceBVH<P>::rebuildHostBVH2(int max_allowed_leaf_size) {
     std::free(hPrimitives);
   }
 #elif defined(WITH_HIP)
-  if (attributes.memoryType == hipMemoryTypeDevice) {
+  if (attributes.type == hipMemoryTypeDevice) {
     std::free(hPrimitives);
   }
 #endif
@@ -312,7 +317,7 @@ void DeviceBVH<P>::rebuildHostBVH2(int max_allowed_leaf_size) {
   if (!(m_flags & BVH_FLAG_NO_STREAM_SYNCHRONIZE)) {
 #if defined(WITH_CUDA)
     CUDA_SAFE_CALL(cudaStreamSynchronize(deviceState()->syncContext->copyStream));
-#elif defined(WITH_CUDA)
+#elif defined(WITH_HIP)
     HIP_SAFE_CALL(hipStreamSynchronize(deviceState()->syncContext->copyStream));
 #endif
   }
@@ -396,7 +401,7 @@ void DeviceBVH<P>::rebuildDeviceBVH2() {
 #elif defined(WITH_HIP)
     hipPointerAttribute_t attributes = {};
     HIP_SAFE_CALL(hipPointerGetAttributes(&attributes,m_primitives));
-    if (attributes.memoryType == hipMemoryTypeDevice) {
+    if (attributes.type == hipMemoryTypeDevice) {
       dPrimitives = (P *)m_primitives;
     } else {
       HIP_SAFE_CALL(hipMalloc(&dPrimitives,sizeof(P)*m_numPrimitives));
@@ -420,7 +425,7 @@ void DeviceBVH<P>::rebuildDeviceBVH2() {
       CUDA_SAFE_CALL(cudaFreeHost(dPrimitives));
     }
 #elif defined(WITH_HIP)
-    if (attributes.memoryType == hipMemoryTypeHost) {
+    if (attributes.type != hipMemoryTypeDevice) {
       HIP_SAFE_CALL(hipFree(dPrimitives));
     }
 #endif
@@ -435,7 +440,7 @@ void DeviceBVH<P>::rebuildDeviceBVH2() {
   if (!(m_flags & BVH_FLAG_NO_STREAM_SYNCHRONIZE)) {
 #if defined(WITH_CUDA)
     CUDA_SAFE_CALL(cudaStreamSynchronize(deviceState()->syncContext->copyStream));
-#elif defined(WITH_CUDA)
+#elif defined(WITH_HIP)
     HIP_SAFE_CALL(hipStreamSynchronize(deviceState()->syncContext->copyStream));
 #endif
   }
@@ -496,6 +501,18 @@ inline void DeviceBVH<P>::copyBVH(DST_T &dst, const SRC_T &src) {
                                  sizeof(src.primitives()[0])*src.primitives().size(),
                                  cudaMemcpyDefault,
                                  deviceState()->syncContext->copyStream));
+#elif defined(WITH_HIP)
+  dst.nodes().resize(src.nodes().size());
+  dst.primitives().resize(src.primitives().size());
+
+  HIP_SAFE_CALL(hipMemcpyAsync(dst.nodes().data(), src.nodes().data(),
+                               sizeof(src.nodes()[0])*src.nodes().size(),
+                               hipMemcpyDefault,
+                               deviceState()->syncContext->copyStream));
+  HIP_SAFE_CALL(hipMemcpyAsync(dst.primitives().data(), src.primitives().data(),
+                               sizeof(src.primitives()[0])*src.primitives().size(),
+                               hipMemcpyDefault,
+                               deviceState()->syncContext->copyStream));
 #else
   dst = DST_T(src);
 #endif

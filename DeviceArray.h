@@ -165,21 +165,21 @@ struct DeviceArray
 
   ~DeviceArray()
   {
-    HIP_SAFE_CALL(hipFree(devicePtr));
+    HIP_SAFE_CALL(hipHostFree(devicePtr));
     devicePtr = nullptr;
     len = 0;
   }
 
   DeviceArray(size_t n)
   {
-    HIP_SAFE_CALL(hipMalloc(&devicePtr, n*sizeof(T)));
+    HIP_SAFE_CALL(hipHostMalloc(&devicePtr, n*sizeof(T), hipHostMallocDefault));
     len = n;
   }
 
   DeviceArray(const DeviceArray &rhs)
   {
     if (&rhs != this) {
-      HIP_SAFE_CALL(hipMalloc(&devicePtr, rhs.len*sizeof(T)));
+      HIP_SAFE_CALL(hipHostMalloc(&devicePtr, rhs.len*sizeof(T), hipHostMallocDefault));
       HIP_SAFE_CALL(hipMemcpy(devicePtr, rhs.devicePtr, len*sizeof(T),
                               hipMemcpyDeviceToDevice));
       HIP_SAFE_CALL(hipDeviceSynchronize());
@@ -190,11 +190,11 @@ struct DeviceArray
   DeviceArray(DeviceArray &&rhs)
   {
     if (&rhs != this) {
-      HIP_SAFE_CALL(hipMalloc(&devicePtr, rhs.len*sizeof(T)));
+      HIP_SAFE_CALL(hipHostMalloc(&devicePtr, rhs.len*sizeof(T), hipHostMallocDefault));
       HIP_SAFE_CALL(hipMemcpy(devicePtr, rhs.devicePtr, len*sizeof(T),
                               hipMemcpyDeviceToDevice));
       HIP_SAFE_CALL(hipDeviceSynchronize());
-      HIP_SAFE_CALL(hipFree(rhs.devicePtr));
+      HIP_SAFE_CALL(hipHostFree(rhs.devicePtr));
       len = rhs.len;
       rhs.devicePtr = nullptr;
       rhs.len = 0;
@@ -204,7 +204,7 @@ struct DeviceArray
   DeviceArray &operator=(const DeviceArray &rhs)
   {
     if (&rhs != this) {
-      HIP_SAFE_CALL(hipMalloc(&devicePtr, rhs.len*sizeof(T)));
+      HIP_SAFE_CALL(hipHostMalloc(&devicePtr, rhs.len*sizeof(T), hipHostMallocDefault));
       HIP_SAFE_CALL(hipMemcpy(devicePtr, rhs.devicePtr, len*sizeof(T),
                               hipMemcpyDeviceToDevice));
       HIP_SAFE_CALL(hipDeviceSynchronize());
@@ -216,11 +216,11 @@ struct DeviceArray
   DeviceArray &operator=(DeviceArray &&rhs)
   {
     if (&rhs != this) {
-      HIP_SAFE_CALL(hipMalloc(&devicePtr, rhs.len*sizeof(T)));
+      HIP_SAFE_CALL(hipHostMalloc(&devicePtr, rhs.len*sizeof(T), hipHostMallocDefault));
       HIP_SAFE_CALL(hipMemcpy(devicePtr, rhs.devicePtr, len*sizeof(T),
                               hipMemcpyDeviceToDevice));
       HIP_SAFE_CALL(hipDeviceSynchronize());
-      HIP_SAFE_CALL(hipFree(rhs.devicePtr));
+      HIP_SAFE_CALL(hipHostFree(rhs.devicePtr));
       rhs.devicePtr = nullptr;
       rhs.len = 0;
     }
@@ -246,23 +246,23 @@ struct DeviceArray
 
     T *temp{nullptr};
     if (devicePtr && len > 0) {
-      HIP_SAFE_CALL(hipMalloc(&temp, len*sizeof(T)));
+      HIP_SAFE_CALL(hipHostMalloc(&temp, len*sizeof(T), hipHostMallocDefault));
       HIP_SAFE_CALL(hipMemcpy(temp, devicePtr, len*sizeof(T),
                               hipMemcpyDeviceToDevice));
       HIP_SAFE_CALL(hipDeviceSynchronize());
-      HIP_SAFE_CALL(hipFree(devicePtr));
+      HIP_SAFE_CALL(hipHostFree(devicePtr));
     }
 
     devicePtr = nullptr;
 
     if (n > 0) {
-      HIP_SAFE_CALL(hipMalloc(&devicePtr, n*sizeof(T)));
+      HIP_SAFE_CALL(hipHostMalloc(&devicePtr, n*sizeof(T), hipHostMallocDefault));
 
       if (temp) {
         HIP_SAFE_CALL(hipMemcpy(devicePtr, temp, std::min(n, len)*sizeof(T),
                                 hipMemcpyDeviceToDevice));
         HIP_SAFE_CALL(hipDeviceSynchronize());
-        HIP_SAFE_CALL(hipFree(temp));
+        HIP_SAFE_CALL(hipHostFree(temp));
       }
     }
 

@@ -31,10 +31,8 @@ namespace visionaray {
 
 void *VisionarayDevice::mapArray(ANARIArray a)
 {
-#ifdef WITH_CUDA
+#if defined(WITH_CUDA) || defined(WITH_HIP)
   CUDADeviceScope ds(this);
-#elif defined(WITH_HIP)
-  // TODO: set device
 #else
   deviceState()->syncContext->renderingSemaphore.arrayMapAcquire();
 #endif
@@ -43,10 +41,8 @@ void *VisionarayDevice::mapArray(ANARIArray a)
 
 void VisionarayDevice::unmapArray(ANARIArray a)
 {
-#ifdef WITH_CUDA
+#if defined(WITH_CUDA) || defined(WITH_HIP)
   CUDADeviceScope ds(this);
-#elif defined(WITH_HIP)
-  // TODO: set device
 #endif
   helium::BaseDevice::unmapArray(a);
 #if !defined(WITH_CUDA) && !defined(WITH_HIP)
@@ -346,6 +342,29 @@ void VisionarayDevice::initDevice()
       "running on GPU %i (%s)\n",
       m_gpuID,
       state.deviceProps.name);
+#elif defined(WITH_HIP)
+  int numDevices = 0;
+  HIP_SAFE_CALL(hipGetDeviceCount(&numDevices));
+  if (numDevices == 0) {
+    reportMessage(ANARI_SEVERITY_FATAL_ERROR, "no HIP capable devices found!");
+    return;
+  }
+
+  if (m_desiredGpuID >= numDevices) {
+    reportMessage(ANARI_SEVERITY_WARNING,
+        "desired GPU selection (%i) is not a valid ID as only "
+        "%i GPUs were found, defaulting to GPU 0",
+        m_desiredGpuID,
+        numDevices);
+    m_desiredGpuID = 0;
+  }
+  m_gpuID = m_desiredGpuID;
+
+  HIP_SAFE_CALL(hipGetDeviceProperties(&state.deviceProps, m_gpuID));
+  reportMessage(ANARI_SEVERITY_DEBUG,
+      "running on GPU %i (%s)\n",
+      m_gpuID,
+      state.deviceProps.name);
 #endif
 
   m_initialized = true;
@@ -368,7 +387,7 @@ void VisionarayDevice::deviceCommitParameters()
   helium::BaseDevice::deviceCommitParameters();
   m_desiredGpuID = getParam<int>("cudaDevice", -1);
 
-#if defined(WITH_CUDA)
+#if defined(WITH_CUDA) || defined(WITH_HIP)
   if (m_desiredGpuID < 0) {
     if (auto *env = std::getenv("VISIONARAY_CUDA_DEVICE"); env) {
       reportMessage(ANARI_SEVERITY_DEBUG,
@@ -409,6 +428,9 @@ void VisionarayDevice::setCUDADevice()
 #if defined(WITH_CUDA)
   CUDA_SAFE_CALL(cudaGetDevice(&m_appGpuID));
   CUDA_SAFE_CALL(cudaSetDevice(m_gpuID));
+#elif defined(WITH_HIP)
+  HIP_SAFE_CALL(hipGetDevice(&m_appGpuID));
+  HIP_SAFE_CALL(hipSetDevice(m_gpuID));
 #endif
 }
 
@@ -416,6 +438,8 @@ void VisionarayDevice::revertCUDADevice()
 {
 #if defined(WITH_CUDA)
   CUDA_SAFE_CALL(cudaSetDevice(m_appGpuID));
+#elif defined(WITH_HIP)
+  HIP_SAFE_CALL(hipSetDevice(m_appGpuID));
 #endif
 }
 

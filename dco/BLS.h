@@ -43,14 +43,14 @@ struct BLS
   };
 #elif defined(WITH_HIP)
   union {
-    hip_bvh<basic_triangle<3,float>>::bvh_ref asTriangle;
-    hip_bvh<basic_triangle<3,float>>::bvh_ref asQuad;
-    hip_bvh<basic_sphere<float>>::bvh_ref asSphere;
-    hip_bvh<dco::Cone>::bvh_ref asCone;
-    hip_bvh<basic_cylinder<float>>::bvh_ref asCylinder;
-    hip_bvh<dco::BezierCurve>::bvh_ref asBezierCurve;
-    hip_bvh<dco::ISOSurface>::bvh_ref asISOSurface;
-    hip_bvh<dco::Volume>::bvh_ref asVolume;
+    hip_cwbvh<basic_triangle<3,float>>::bvh_ref asTriangle;
+    hip_cwbvh<basic_triangle<3,float>>::bvh_ref asQuad;
+    hip_cwbvh<basic_sphere<float>>::bvh_ref asSphere;
+    hip_cwbvh<dco::Cone>::bvh_ref asCone;
+    hip_cwbvh<basic_cylinder<float>>::bvh_ref asCylinder;
+    hip_cwbvh<dco::BezierCurve>::bvh_ref asBezierCurve;
+    hip_cwbvh<dco::ISOSurface>::bvh_ref asISOSurface;
+    hip_cwbvh<dco::Volume>::bvh_ref asVolume;
   };
 #elif defined(WITH_AVX2)
   union {
@@ -81,34 +81,32 @@ struct BLS
 VSNRAY_FUNC
 inline aabb get_bounds(const BLS &bls)
 {
-#ifdef WITH_HIP
-  // with HIP we currenlty assume that TLSs are built on the host:
-  bvh_node hip_root;
+#if defined(WITH_HIP) && !defined(__HIP_DEVICE_COMPILE__)
+  // with HIP we currently assume that TLSs are built on the host, so the
+  // device-resident root node is staged back via hipMemcpy on the host pass;
+  // the device pass falls through to the direct node access below.
+  const void *root = nullptr;
   if (bls.type == BLS::Triangle && bls.asTriangle.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asTriangle.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asTriangle.nodes();
   if (bls.type == BLS::Quad && bls.asQuad.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asQuad.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asQuad.nodes();
   else if (bls.type == BLS::Sphere && bls.asSphere.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asSphere.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asSphere.nodes();
   else if (bls.type == BLS::Cone && bls.asCone.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asCone.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asCone.nodes();
   else if (bls.type == BLS::Cylinder && bls.asCylinder.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asCylinder.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asCylinder.nodes();
   else if (bls.type == BLS::BezierCurve && bls.asBezierCurve.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asBezierCurve.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asBezierCurve.nodes();
   else if (bls.type == BLS::ISOSurface && bls.asISOSurface.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asISOSurface.nodes(), sizeof(hip_root), hipMemcpyDefault));
+    root = bls.asISOSurface.nodes();
   else if (bls.type == BLS::Volume && bls.asVolume.num_nodes())
-    HIP_SAFE_CALL(hipMemcpy(
-        &hip_root, bls.asVolume.nodes(), sizeof(hip_root), hipMemcpyDefault));
-  return hip_root.get_bounds();
+    root = bls.asVolume.nodes();
+  if (root) {
+    cwbvh_node hip_root;
+    HIP_SAFE_CALL(hipMemcpy(&hip_root, root, sizeof(hip_root), hipMemcpyDefault));
+    return hip_root.get_bounds();
+  }
 #else
   if (bls.type == BLS::Triangle && bls.asTriangle.num_nodes())
     return bls.asTriangle.node(0).get_bounds();

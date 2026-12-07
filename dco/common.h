@@ -29,6 +29,15 @@ using hip_bvh           = bvh_t<hip::device_vector<P>, hip::device_vector<bvh_no
 } // namespace visionaray
 #endif
 
+#if defined(WITH_HIP)
+#include <visionaray/hip/device_vector.h>
+namespace visionaray {
+// visionaray has no HIP counterpart of cuda_cwbvh:
+template <typename P>
+using hip_cwbvh         = cwbvh_t<hip::device_vector<P>, hip::device_vector<cwbvh_node>>;
+} // namespace visionaray
+#endif
+
 namespace visionaray
 {
 

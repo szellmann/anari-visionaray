@@ -38,6 +38,9 @@ struct UnstructuredField : public SpatialField
 #ifdef WITH_CUDA
   cuda_bvh<dco::UElem> m_elementBVH;
   cuda_bvh<dco::UElemGrid> m_gridBVH;
+#elif defined(WITH_HIP)
+  hip_bvh<dco::UElem> m_elementBVH;
+  hip_bvh<dco::UElemGrid> m_gridBVH;
 #else
   bvh4<dco::UElem> m_elementBVH;
   bvh4<dco::UElemGrid> m_gridBVH;
@@ -46,6 +49,8 @@ struct UnstructuredField : public SpatialField
   // shell accel
 #ifdef WITH_CUDA
   cuda_bvh<basic_triangle<3,float>> m_shellBVH;
+#elif defined(WITH_HIP)
+  hip_bvh<basic_triangle<3,float>> m_shellBVH;
 #else
   bvh4<basic_triangle<3,float>> m_shellBVH;
 #endif
