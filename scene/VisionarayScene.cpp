@@ -220,7 +220,11 @@ void VisionarayScene::dispatch()
 {
   // Dispatch world
   if (type == World) {
+#ifdef WITH_OWL
+    deviceState()->dcos.TLSs.update(m_worldID, m_worldTLS.deviceOwlAccel());
+#else
     deviceState()->dcos.TLSs.update(m_worldID, m_worldTLS.deviceBVH2());
+#endif
 
     dco::World world = dco::createWorld(); // TODO: move TLS and EPS in here!
     world.allLights = m_allLights.devicePtr();

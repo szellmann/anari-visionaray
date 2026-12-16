@@ -37,14 +37,13 @@ struct OwlRenderPrograms
       { nullptr }
     };
     params = owlParamsCreate(context, sizeof(OwlLaunchParams), vars, -1);
-    // (re)builds the programs of all renderers created so far
-    owlBuildPrograms(context);
-    owlBuildPipeline(context);
-    owlBuildSBT(context);
+    owlProgramsChanged();
   }
 
   void launch(uint2 size, const OwlLaunchParams &lp)
   {
+    // builds programs, pipeline and SBT if renderers or accels changed them
+    owlPrepareLaunch();
     owlParamsSetRaw(params, "params", &lp);
     owlLaunch2D(rayGen, (int)size.x, (int)size.y, params);
   }

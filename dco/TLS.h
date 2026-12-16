@@ -7,12 +7,15 @@
 // ours
 #include "dco/common.h"
 #include "dco/Instance.h"
+#include "dco/OwlAccel.h"
 
 namespace visionaray::dco {
 
 // TLS //
 
-#ifdef WITH_CUDA
+#ifdef WITH_OWL
+typedef OwlAccelRef<Instance> TLS;
+#elif defined(WITH_CUDA)
 typedef cuda_bvh<Instance>::bvh_ref TLS;
 #elif defined(WITH_HIP)
 typedef hip_bvh<Instance>::bvh_ref TLS;

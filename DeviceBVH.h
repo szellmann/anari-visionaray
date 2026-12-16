@@ -21,12 +21,68 @@
 // ours
 #include "TimeStamp.h"
 #include "VisionarayGlobalState.h"
+#ifdef WITH_OWL
+#include "dco/OwlAccel.h"
+#include "OwlContext.h"
+// the OWL accels' device programs (see DeviceBVH_optix.cu)
+extern "C" char DeviceBVH_optix_ptx[];
+#endif
 
 #define BVH_FLAG_ENABLE_SPATIAL_SPLITS 1
 #define BVH_FLAG_PREFER_FAST_BUILD     2
 #define BVH_FLAG_NO_STREAM_SYNCHRONIZE 4
 
 namespace visionaray {
+
+#ifdef WITH_OWL
+// Names of the bounds and intersect programs of OWL user geometries over
+// primitives P (see DeviceBVH_optix.cu)
+template <typename P>
+struct OwlAccelPrograms;
+
+template <>
+struct OwlAccelPrograms<dco::Instance>
+{
+  static constexpr const char *bounds = "InstanceBounds";
+  static constexpr const char *intersect = "InstanceIntersect";
+};
+
+// The module with the programs of all OWL accels; created once, like
+// the context
+inline OWLModule owlAccelModule()
+{
+  static OWLModule module = []() {
+    OWLContext context = owlDeviceContext();
+    OWLModule m = owlModuleCreate(context, DeviceBVH_optix_ptx);
+    OWLMissProg miss = owlMissProgCreate(context, m, "OwlAccelMiss", 0, nullptr, 0);
+    owlMissProgSet(context, 0, miss);
+    owlProgramsChanged();
+    return m;
+  }();
+  return module;
+}
+
+// The user geometry type over primitives P; created once per type
+template <typename P>
+inline OWLGeomType owlAccelGeomType()
+{
+  static OWLGeomType type = []() {
+    OWLContext context = owlDeviceContext();
+    OWLVarDecl vars[] = {
+      { "prims", OWL_RAW_POINTER, OWL_OFFSETOF(dco::OwlAccelGeomData<P>, prims) },
+      { nullptr }
+    };
+    OWLGeomType t = owlGeomTypeCreate(
+        context, OWL_GEOM_USER, sizeof(dco::OwlAccelGeomData<P>), vars, -1);
+    owlGeomTypeSetBoundsProg(t, owlAccelModule(), OwlAccelPrograms<P>::bounds);
+    owlGeomTypeSetIntersectProg(
+        t, 0, owlAccelModule(), OwlAccelPrograms<P>::intersect);
+    owlProgramsChanged();
+    return t;
+  }();
+  return type;
+}
+#endif
 
 template<typename P>
 struct DeviceBVH
@@ -60,9 +116,16 @@ struct DeviceBVH
   typename DeviceBVH4::bvh_ref  deviceBVH4();
   typename DeviceBVH8::bvh_ref  deviceBVH8();
   typename DeviceCWBVH::bvh_ref deviceCWBVH();
+#ifdef WITH_OWL
+  // OWL user geometry accel over the primitives, traversed with
+  // optixTrace() (see dco/OwlAccel.h)
+  typedef dco::OwlAccelRef<P> DeviceOwlAccelRef;
+  DeviceOwlAccelRef deviceOwlAccel();
+#endif
 
   //=======================================================
-  // get BVH bounds, *no BVH rebuilds*
+  // get BVH bounds, *no BVH rebuilds* (unless only an OWL
+  // accel was built, which doesn't provide its bounds)
   //=======================================================
   aabb getBounds();
 
@@ -79,6 +142,9 @@ struct DeviceBVH
   void rebuildDeviceBVH4();
   void rebuildDeviceBVH8();
   void rebuildDeviceCWBVH();
+#ifdef WITH_OWL
+  void rebuildDeviceOwlAccel();
+#endif
 
   template<typename DST_T, typename SRC_T>
   inline void copyBVH(DST_T &dst, const SRC_T &src);
@@ -95,6 +161,13 @@ struct DeviceBVH
   DeviceBVH8      m_deviceBVH8;
   DeviceCWBVH     m_deviceCWBVH;
 
+#ifdef WITH_OWL
+  // created on first build, reused by later rebuilds (not released yet)
+  OWLGeom           m_owlGeom{nullptr};
+  OWLGroup          m_owlGroup{nullptr};
+  DeviceOwlAccelRef m_owlAccel;
+#endif
+
   const P        *m_primitives{nullptr};
   unsigned        m_numPrimitives{0};
   unsigned        m_flags{0};
@@ -107,6 +180,7 @@ struct DeviceBVH
     TimeStamp BVH4{0};
     TimeStamp BVH8{0};
     TimeStamp CWBVH{0};
+    TimeStamp OWL{0}; // (device only)
   } m_hostRebuild, m_deviceRebuild;
 };
 
@@ -153,8 +227,28 @@ typename DeviceBVH<P>::DeviceCWBVH::bvh_ref DeviceBVH<P>::deviceCWBVH() {
   return m_deviceCWBVH.ref();
 }
 
+#ifdef WITH_OWL
+template<typename P>
+typename DeviceBVH<P>::DeviceOwlAccelRef DeviceBVH<P>::deviceOwlAccel() {
+  rebuildDeviceOwlAccel();
+  return m_owlAccel;
+}
+#endif
+
 template<typename P>
 aabb DeviceBVH<P>::getBounds() {
+#ifdef WITH_OWL
+  // OWL doesn't provide the bounds of its accels: if no other BVH was
+  // built, build the (device) BVH2 for them
+  if (m_owlAccel.num_primitives()
+      && !m_hostBVH2.num_nodes() && !m_hostBVH4.num_nodes()
+      && !m_hostBVH8.num_nodes() && !m_hostCWBVH.num_nodes()
+      && !m_deviceBVH2.num_nodes() && !m_deviceBVH4.num_nodes()
+      && !m_deviceBVH8.num_nodes() && !m_deviceCWBVH.num_nodes()) {
+    rebuildDeviceBVH2();
+  }
+#endif
+
   if (m_hostBVH2.num_nodes()) {
     return m_hostBVH2.node(0).get_bounds();
   } else if (m_hostBVH4.num_nodes()) {
@@ -253,8 +347,9 @@ TimeStamp DeviceBVH<P>::lastRebuildTime() const {
                   m_hostRebuild.CWBVH,std::max(
                   m_deviceRebuild.BVH2,std::max(
                   m_deviceRebuild.BVH4,std::max(
-                  m_deviceRebuild.BVH8,
-                  m_deviceRebuild.CWBVH)))))));
+                  m_deviceRebuild.BVH8,std::max(
+                  m_deviceRebuild.CWBVH,
+                  m_deviceRebuild.OWL))))))));
 }
 
 template<typename P>
@@ -485,6 +580,40 @@ void DeviceBVH<P>::rebuildDeviceCWBVH() {
 
   m_deviceRebuild.CWBVH = newTimeStamp();
 }
+
+#ifdef WITH_OWL
+template<typename P>
+void DeviceBVH<P>::rebuildDeviceOwlAccel() {
+  if (m_deviceRebuild.OWL >= m_lastUpdate) {
+    return;
+  }
+
+  if (m_numPrimitives == 0) {
+    m_owlAccel = {};
+    m_deviceRebuild.OWL = newTimeStamp();
+    return;
+  }
+
+  OWLContext context = owlDeviceContext();
+  if (!m_owlGeom) {
+    m_owlGeom = owlGeomCreate(context, owlAccelGeomType<P>());
+    m_owlGroup = owlUserGeomGroupCreate(context, 1, &m_owlGeom);
+  }
+
+  // the primitives are in device memory already
+  owlGeomSetPrimCount(m_owlGeom, m_numPrimitives);
+  owlGeomSetPointer(m_owlGeom, "prims", m_primitives);
+
+  owlBuildProgramsIfChanged();
+  owlGroupBuildAccel(m_owlGroup);
+  owlSBTChanged();
+
+  m_owlAccel.handle = owlGroupGetTraversable(m_owlGroup, 0);
+  m_owlAccel.numPrims = m_numPrimitives;
+
+  m_deviceRebuild.OWL = newTimeStamp();
+}
+#endif
 
 template<typename P>
 template<typename DST_T, typename SRC_T>

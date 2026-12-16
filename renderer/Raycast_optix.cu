@@ -1,6 +1,9 @@
 // Copyright 2023-2026 Stefan Zellmann
 // SPDX-License-Identifier: Apache-2.0
 
+// device programs: intersect() with OWL accels traces (dco/OwlAccel.h)
+#define VSNRAY_OWL_DEVICE_CODE
+
 // owl
 #include <owl/owl_device.h>
 #ifndef WITH_CUDA
