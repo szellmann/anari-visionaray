@@ -4,8 +4,8 @@
 // owl
 #include <owl/owl_device.h>
 
-// OWL device programs. Embedded as OptixPrograms_ptx; the renderers
-// don't launch them yet.
+// OWL device programs of the Pathtrace renderer, embedded as
+// Pathtrace_optix_ptx. Not launched yet.
 
 OPTIX_RAYGEN_PROGRAM(renderFrame)()
 {

@@ -387,7 +387,7 @@ if (owl)
 
   vsnray_owl_embed_programs(
     OUTPUT_TARGET ${PROJECT_NAME}_owl_programs
-    SOURCES renderer/OptixPrograms.cu
+    SOURCES renderer/Pathtrace_optix.cu renderer/Raycast_optix.cu
     LINK_LIBRARIES ${PROJECT_NAME}_owl_config visionaray::visionaray
   )
 
