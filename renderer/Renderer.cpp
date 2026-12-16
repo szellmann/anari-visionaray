@@ -6,7 +6,56 @@
 #include "Renderer.h"
 #include "scene/surface/material/sampler/common.h" // for imageSamplerUpdateData (TODO!)
 
+#ifdef WITH_OWL
+// std
+#include <mutex>
+// the renderers' OWL device programs (see renderer/*_optix.cu)
+extern "C" char Pathtrace_optix_ptx[];
+extern "C" char Raycast_optix_ptx[];
+#endif
+
 namespace visionaray {
+
+#ifdef WITH_OWL
+// OWL module, raygen program and launch params of one renderer; one
+// each per process, like the OWL context they're created on. All
+// renderers share the context's pipeline: create and launch them with
+// owlRenderMutex() locked
+struct OwlRenderPrograms
+{
+  OWLModule module{nullptr};
+  OWLRayGen rayGen{nullptr};
+  OWLParams params{nullptr};
+
+  explicit OwlRenderPrograms(const char *ptx)
+  {
+    OWLContext context = owlDeviceContext();
+    module = owlModuleCreate(context, ptx);
+    rayGen = owlRayGenCreate(context, module, "renderFrame", 0, nullptr, 0);
+    OWLVarDecl vars[] = {
+      { "params", OWL_USER_TYPE(OwlLaunchParams), 0 },
+      { nullptr }
+    };
+    params = owlParamsCreate(context, sizeof(OwlLaunchParams), vars, -1);
+    // (re)builds the programs of all renderers created so far
+    owlBuildPrograms(context);
+    owlBuildPipeline(context);
+    owlBuildSBT(context);
+  }
+
+  void launch(uint2 size, const OwlLaunchParams &lp)
+  {
+    owlParamsSetRaw(params, "params", &lp);
+    owlLaunch2D(rayGen, (int)size.x, (int)size.y, params);
+  }
+};
+
+static std::mutex &owlRenderMutex()
+{
+  static std::mutex mtx;
+  return mtx;
+}
+#endif
 
 // VisionarayRenderer impl  ///////////////////////////////////////////////////
 
@@ -16,6 +65,19 @@ void VisionarayRenderer::renderFrame(const dco::Frame &frame,
                                      VisionarayGlobalState *state,
                                      unsigned worldID, int frameID)
 {
+#ifdef WITH_OWL
+  OwlLaunchParams lp{state->onDevice, rendererState, frame, cam, worldID, frameID};
+  std::unique_lock<std::mutex> l(owlRenderMutex());
+  if (type == Raycast) {
+    static OwlRenderPrograms raycast(Raycast_optix_ptx);
+    raycast.launch(size, lp);
+  } else if (type == Pathtrace) {
+    static OwlRenderPrograms pathtrace(Pathtrace_optix_ptx);
+    pathtrace.launch(size, lp);
+  }
+  return;
+#endif
+
   DevicePointer<DeviceObjectRegistry> onDevicePtr(&state->onDevice);
   DevicePointer<RendererState> rendererStatePtr(&rendererState);
   DevicePointer<dco::Frame> framePtr(&frame);

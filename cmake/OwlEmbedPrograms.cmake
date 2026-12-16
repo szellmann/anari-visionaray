@@ -22,6 +22,9 @@
 function(vsnray_owl_embed_programs)
   cmake_parse_arguments(ARG "" "OUTPUT_TARGET" "SOURCES;LINK_LIBRARIES" ${ARGN})
 
+  # device programs use OWL's device API (and its include directories)
+  list(APPEND ARG_LINK_LIBRARIES owl::owl)
+
   if (NOT OWL_IS_FAKE)
     embed_ptx(
       OUTPUT_TARGET ${ARG_OUTPUT_TARGET}

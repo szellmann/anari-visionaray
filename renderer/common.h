@@ -73,6 +73,20 @@ struct RendererState
 
 };
 
+#ifdef WITH_OWL
+// Launch parameters of the renderers' OWL raygen programs
+// (optixLaunchParams); the launch size is the frame size
+struct OwlLaunchParams
+{
+  DeviceObjectRegistry onDevice;
+  RendererState rendererState;
+  dco::Frame frame;
+  dco::Camera cam;
+  unsigned worldID;
+  int frameID;
+};
+#endif
+
 inline VSNRAY_FUNC
 vec3 hsv2rgb(vec3 in)
 {
