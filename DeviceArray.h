@@ -4,11 +4,18 @@
 #pragma once
 
 // std
+#include <algorithm>
+#include <cstring>
 #include <mutex>
 #include <vector>
 // ours
 #include "DeviceCopyableObjects.h"
 #include "SyncContext.h"
+
+#ifdef WITH_OWL
+// owl
+#include "owl_backend/OwlContext.h"
+#endif
 
 #ifdef WITH_CUDA
 // cuda
@@ -24,7 +31,135 @@
 
 namespace visionaray {
 
-#ifdef WITH_CUDA
+#ifdef WITH_OWL
+
+// ==================================================================
+// dynamic array for device data in OWL buffers
+//
+// Uses host pinned buffers, like the CUDA and HIP arrays use pinned
+// host memory: OWL guarantees that their pointer is the same on all
+// devices and accessible on the host, so data is copied with memcpy.
+// Resizing
+// allocates a new buffer and copies, as owlBufferResize() does not
+// keep the contents. Buffers are freed with owlBufferRelease()
+// (OWL objects are reference-counted).
+// ==================================================================
+
+template <typename T>
+struct DeviceArray
+{
+ public:
+  typedef T value_type;
+
+  DeviceArray() = default;
+
+  ~DeviceArray()
+  {
+    release();
+  }
+
+  DeviceArray(size_t n)
+  {
+    alloc(n);
+  }
+
+  DeviceArray(const DeviceArray &rhs)
+  {
+    alloc(rhs.len);
+    copyFrom(rhs.devicePtr, rhs.len);
+  }
+
+  DeviceArray(DeviceArray &&rhs)
+    : buffer(rhs.buffer), devicePtr(rhs.devicePtr), len(rhs.len)
+  {
+    rhs.buffer = nullptr;
+    rhs.devicePtr = nullptr;
+    rhs.len = 0;
+  }
+
+  DeviceArray &operator=(const DeviceArray &rhs)
+  {
+    if (&rhs != this) {
+      release();
+      alloc(rhs.len);
+      copyFrom(rhs.devicePtr, rhs.len);
+    }
+    return *this;
+  }
+
+  DeviceArray &operator=(DeviceArray &&rhs)
+  {
+    if (&rhs != this) {
+      release();
+      buffer = rhs.buffer;
+      devicePtr = rhs.devicePtr;
+      len = rhs.len;
+      rhs.buffer = nullptr;
+      rhs.devicePtr = nullptr;
+      rhs.len = 0;
+    }
+    return *this;
+  }
+
+  T *data()
+  { return devicePtr; }
+
+  const T *data() const
+  { return devicePtr; }
+
+  size_t size() const
+  { return len; }
+
+  bool empty() const
+  { return len==0; }
+
+  // the underlying buffer, e.g., to bind it to OWL variables
+  // (nullptr if the array is empty)
+  OWLBuffer owlBuffer() const
+  { return buffer; }
+
+  void resize(size_t n)
+  {
+    if (n == len)
+      return;
+
+    DeviceArray temp(n);
+    temp.copyFrom(devicePtr, std::min(n, len));
+    *this = std::move(temp);
+  }
+
+ private:
+  OWLBuffer buffer{nullptr};
+  T *devicePtr{nullptr};
+  size_t len{0};
+
+  void alloc(size_t n)
+  {
+    if (n == 0)
+      return;
+
+    buffer = owlHostPinnedBufferCreate(owlDeviceContext(), OWL_BYTE, n*sizeof(T));
+    devicePtr = (T *)owlBufferGetPointer(buffer, 0);
+    len = n;
+  }
+
+  void release()
+  {
+    if (buffer)
+      owlBufferRelease(buffer);
+    buffer = nullptr;
+    devicePtr = nullptr;
+    len = 0;
+  }
+
+  void copyFrom(const T *src, size_t n)
+  {
+    if (n > 0)
+      std::memcpy((void *)devicePtr, (const void *)src, n*sizeof(T));
+  }
+};
+
+#elif defined(WITH_CUDA)
 
 // ==================================================================
 // dynamic array for cuda device data
@@ -611,7 +746,9 @@ struct HostDeviceArray : public std::vector<T>
     if (deviceData.empty())
       return;
 
-#ifdef WITH_CUDA
+#ifdef WITH_OWL
+    memcpy(deviceData.data(), Base::data(), Base::size() * sizeof(T));
+#elif defined(WITH_CUDA)
     CUDA_SAFE_CALL(cudaMemcpy(deviceData.data(),
                               Base::data(),
                               Base::size() * sizeof(T),
@@ -631,7 +768,10 @@ struct HostDeviceArray : public std::vector<T>
   {
     std::unique_lock<std::mutex> l(mtx);
     Base::resize(deviceData.size());
-#ifdef WITH_CUDA
+#ifdef WITH_OWL
+    if (!deviceData.empty())
+      memcpy(Base::data(), deviceData.data(), Base::size() * sizeof(T));
+#elif defined(WITH_CUDA)
     CUDA_SAFE_CALL(cudaMemcpy(Base::data(),
                               deviceData.data(),
                               Base::size() * sizeof(T),
@@ -736,7 +876,10 @@ struct DeviceObjectArray : private std::vector<T>
     if (updated) {
       std::unique_lock<std::mutex> l(mtx);
       deviceData.resize(Base::size());
-#ifdef WITH_CUDA
+#ifdef WITH_OWL
+      if (!deviceData.empty())
+        memcpy(deviceData.data(), Base::data(), Base::size() * sizeof(T));
+#elif defined(WITH_CUDA)
       CUDA_SAFE_CALL(cudaMemcpyAsync(deviceData.data(),
                                      Base::data(),
                                      Base::size() * sizeof(T),
