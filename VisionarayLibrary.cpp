@@ -4,7 +4,9 @@
 #include "VisionarayDevice.h"
 #include "anari/backend/LibraryImpl.h"
 
-#ifdef WITH_CUDA
+#if defined(WITH_OWL)
+#include "anari_library_visionaray_owl_export.h"
+#elif defined(WITH_CUDA)
 #include "anari_library_visionaray_cuda_export.h"
 #elif defined(WITH_HIP)
 #include "anari_library_visionaray_hip_export.h"
@@ -51,7 +53,16 @@ const char **VisionarayLibrary::getDeviceExtensions(const char * /*deviceType*/)
 #define VSNRAY_ENTRYPOINT_EXPAND(name, h, s, sp)                               \
   ANARI_DEFINE_LIBRARY_ENTRYPOINT(name, h, s, sp)
 
-#ifdef WITH_CUDA
+#if defined(WITH_OWL)
+
+#ifndef ANARI_VISIONARAY_OWL_LIBRARY_NAME
+#define ANARI_VISIONARAY_OWL_LIBRARY_NAME visionaray_owl
+#endif
+
+#define VSNRAY_LIBRARY_ENTRYPOINT(h, s, sp)                                    \
+  VSNRAY_ENTRYPOINT_EXPAND(ANARI_VISIONARAY_OWL_LIBRARY_NAME, h, s, sp)
+
+#elif defined(WITH_CUDA)
 
 #ifndef ANARI_VISIONARAY_CUDA_LIBRARY_NAME
 #define ANARI_VISIONARAY_CUDA_LIBRARY_NAME visionaray_cuda

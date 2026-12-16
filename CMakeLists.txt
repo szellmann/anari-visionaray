@@ -38,6 +38,18 @@ if (hip)
   find_package(hip)
 endif()
 
+option(ANARI_VISIONARAY_ENABLE_OWL "Compile the OWL device" OFF)
+set(owl ${ANARI_VISIONARAY_ENABLE_OWL})
+if (owl)
+  find_package(owl REQUIRED CONFIG)
+  if (NOT OWL_IS_FAKE)
+    # OWL on OptiX: the OWL device reuses the CUDA device's code
+    enable_language(CUDA)
+    find_package(CUDAToolkit)
+  endif()
+  include(cmake/OwlEmbedPrograms.cmake)
+endif()
+
 option(ANARI_VISIONARAY_ENABLE_NANOVDB "Enable NanoVDB spatial field type" ON)
 set(nanovdb ${ANARI_VISIONARAY_ENABLE_NANOVDB})
 
@@ -60,6 +72,13 @@ set(ANARI_VISIONARAY_HIP_LIBRARY_NAME visionaray_hip CACHE STRING
 if(NOT ANARI_VISIONARAY_HIP_LIBRARY_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
   message(FATAL_ERROR
     "ANARI_VISIONARAY_HIP_LIBRARY_NAME must be a valid C identifier (it is pasted into a symbol name): '${ANARI_VISIONARAY_HIP_LIBRARY_NAME}'")
+endif()
+
+set(ANARI_VISIONARAY_OWL_LIBRARY_NAME visionaray_owl CACHE STRING
+  "ANARI library name: filename libanari_library_<name>.so and entrypoint anari_library_<name>_new_library")
+if(NOT ANARI_VISIONARAY_OWL_LIBRARY_NAME MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+  message(FATAL_ERROR
+    "ANARI_VISIONARAY_OWL_LIBRARY_NAME must be a valid C identifier (it is pasted into a symbol name): '${ANARI_VISIONARAY_OWL_LIBRARY_NAME}'")
 endif()
 
 add_library(${PROJECT_NAME} SHARED)
@@ -97,6 +116,18 @@ if (hip)
     DEVICE_TARGET ${PROJECT_NAME}_hip
     CPP_NAMESPACE visionaray
     JSON_DEFINITIONS_FILE ${CMAKE_CURRENT_SOURCE_DIR}/visionaray_hip_device.json
+    JSON_ROOT_LOCATION ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+endif()
+
+if (owl)
+  add_library(${PROJECT_NAME}_owl SHARED)
+  set_target_properties(${PROJECT_NAME}_owl PROPERTIES
+    OUTPUT_NAME anari_library_${ANARI_VISIONARAY_OWL_LIBRARY_NAME})
+  anari_generate_queries(
+    DEVICE_TARGET ${PROJECT_NAME}_owl
+    CPP_NAMESPACE visionaray
+    JSON_DEFINITIONS_FILE ${CMAKE_CURRENT_SOURCE_DIR}/visionaray_owl_device.json
     JSON_ROOT_LOCATION ${CMAKE_CURRENT_SOURCE_DIR}
   )
 endif()
@@ -298,6 +329,97 @@ if (hip)
   )
 endif()
 
+if (owl)
+  # The OWL device builds on the CUDA device's code when OWL runs on
+  # OptiX, and on the CPU device's code otherwise (OWL_IS_FAKE). Note
+  # that set_target_arch() is not used: its SIMD definitions change the
+  # data layouts that host and device programs share.
+  target_sources(${PROJECT_NAME}_owl PRIVATE ${SOURCES})
+  if (NOT OWL_IS_FAKE)
+    set(OWL_DEVICE_SOURCES
+      frame/Frame.cu
+      renderer/Pathtrace_impl.cu
+      renderer/Raycast_impl.cu
+      scene/volume/spatial_field/BlockStructuredField.cu
+      scene/volume/spatial_field/GridAccel.cu
+      scene/volume/spatial_field/UnstructuredField.cu
+      scene/VisionarayScene.cu
+    )
+    if (nanovdb)
+      list(APPEND OWL_DEVICE_SOURCES scene/volume/spatial_field/NanoVDBField.cu)
+    endif()
+    set_source_files_properties(${OWL_DEVICE_SOURCES}
+      PROPERTIES COMPILE_FLAGS "--extended-lambda --expt-relaxed-constexpr"
+    )
+    set_target_properties(${PROJECT_NAME}_owl PROPERTIES CUDA_ARCHITECTURES "native")
+  else()
+    set(OWL_DEVICE_SOURCES
+      frame/Frame.cpp
+      renderer/Pathtrace_impl.cpp
+      renderer/Raycast_impl.cpp
+      scene/volume/spatial_field/BlockStructuredField.cpp
+      scene/volume/spatial_field/GridAccel.cpp
+      scene/volume/spatial_field/UnstructuredField.cpp
+      scene/VisionarayScene.cpp
+    )
+    if (nanovdb)
+      list(APPEND OWL_DEVICE_SOURCES scene/volume/spatial_field/NanoVDBField.cpp)
+    endif()
+  endif()
+  target_sources(${PROJECT_NAME}_owl PRIVATE ${OWL_DEVICE_SOURCES})
+
+  # Definitions and include directories shared by host and device programs
+  add_library(${PROJECT_NAME}_owl_config INTERFACE)
+  target_compile_definitions(${PROJECT_NAME}_owl_config INTERFACE WITH_OWL=1)
+  if (NOT OWL_IS_FAKE)
+    target_compile_definitions(${PROJECT_NAME}_owl_config INTERFACE WITH_CUDA=1)
+  endif()
+  if (nanovdb)
+    target_compile_definitions(${PROJECT_NAME}_owl_config INTERFACE WITH_NANOVDB=1)
+  endif()
+  if(WIN32)
+    target_compile_definitions(${PROJECT_NAME}_owl_config INTERFACE _USE_MATH_DEFINES)
+  endif()
+  target_include_directories(${PROJECT_NAME}_owl_config INTERFACE
+    ${PROJECT_SOURCE_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}
+  )
+
+  vsnray_owl_embed_programs(
+    OUTPUT_TARGET ${PROJECT_NAME}_owl_programs
+    SOURCES renderer/OptixPrograms.cu
+    LINK_LIBRARIES ${PROJECT_NAME}_owl_config visionaray::visionaray
+  )
+
+  target_compile_definitions(${PROJECT_NAME}_owl PRIVATE
+    ANARI_VISIONARAY_OWL_LIBRARY_NAME=${ANARI_VISIONARAY_OWL_LIBRARY_NAME})
+
+  generate_export_header(${PROJECT_NAME}_owl
+    EXPORT_MACRO_NAME "VISIONARAY_DEVICE_INTERFACE"
+  )
+
+  target_link_libraries(${PROJECT_NAME}_owl PRIVATE
+    ${PROJECT_NAME}_owl_config ${PROJECT_NAME}_owl_programs)
+  target_link_libraries(${PROJECT_NAME}_owl PUBLIC
+    visionaray::visionaray anari::anari anari::helium owl::owl)
+  if (nanovdb)
+    target_link_libraries(${PROJECT_NAME}_owl PRIVATE
+      $<BUILD_INTERFACE:vsnray_nanovdb>)
+  endif()
+  if (NOT OWL_IS_FAKE AND TARGET CUDA::cudart)
+    target_link_libraries(${PROJECT_NAME}_owl PUBLIC CUDA::cudart)
+  endif()
+
+  target_include_directories(${PROJECT_NAME}_owl PUBLIC
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
+  )
+
+  if(MSVC AND OWL_IS_FAKE)
+    target_compile_options(${PROJECT_NAME}_owl PRIVATE /MP)
+  endif()
+endif()
+
 ## Sample viewer ##
 
 option(ANARI_VISIONARAY_ENABLE_VIEWER "Compile the sample viewer application" OFF)
@@ -323,6 +445,9 @@ if (cuda)
 endif()
 if (hip)
   set(DEVICE_LIBS ${DEVICE_LIBS} ${PROJECT_NAME}_hip)
+endif()
+if (owl)
+  set(DEVICE_LIBS ${DEVICE_LIBS} ${PROJECT_NAME}_owl)
 endif()
 
 install(TARGETS ${DEVICE_LIBS}

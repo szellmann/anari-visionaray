@@ -14,7 +14,7 @@
 
 #ifdef WITH_OWL
 // owl
-#include "owl_backend/OwlContext.h"
+#include "OwlContext.h"
 #endif
 
 #ifdef WITH_CUDA

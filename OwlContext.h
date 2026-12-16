@@ -6,7 +6,16 @@
 #ifdef WITH_OWL
 
 // owl
+#ifndef __CUDACC__
+#define VSNRAY_OWL_NOT_CUDACC
+#endif
 #include <owl/owl.h>
+// OWL implementations that emulate CUDA may define __CUDACC__; code that
+// wasn't compiled as CUDA must not take the CUDA code paths
+#ifdef VSNRAY_OWL_NOT_CUDACC
+#undef __CUDACC__
+#undef VSNRAY_OWL_NOT_CUDACC
+#endif
 
 namespace visionaray {
 

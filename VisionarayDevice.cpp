@@ -17,7 +17,9 @@
 #include "scene/Group.h"
 #include "scene/Instance.h"
 
-#if defined(WITH_CUDA)
+#if defined(WITH_OWL)
+#include "anari_library_visionaray_owl_queries.h"
+#elif defined(WITH_CUDA)
 #include "anari_library_visionaray_cuda_queries.h"
 #elif defined(WITH_HIP)
 #include "anari_library_visionaray_hip_queries.h"
