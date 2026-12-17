@@ -138,6 +138,18 @@ inline OWLGeomType owlUserGeomType(dco::BLS::Type type, unsigned &rayMask)
   }
 }
 
+// User geometry type and intersection mask bits of primitives that device
+// programs trace directly (see DeviceBVH<P>::deviceOwlTraversable())
+template <typename P>
+inline OWLGeomType owlTraversableGeomType(unsigned &rayMask);
+
+template <>
+inline OWLGeomType owlTraversableGeomType<dco::Gaussian>(unsigned &rayMask)
+{
+  rayMask = Ray::GaussianFull | Ray::GaussianResponse;
+  return owlUserGeomType<dco::Gaussian>("GaussianBounds", "GaussianIntersect");
+}
+
 inline void owlReleaseGeom(OWLGeom geom)
 {
   if (geom)
@@ -194,6 +206,9 @@ struct DeviceBVH
   // level of P (see dco/OwlAccel.h)
   typedef typename OwlAccelRefType<P>::type DeviceOwlAccelRef;
   DeviceOwlAccelRef deviceOwlAccel();
+  // geometry level: the primitives as one OWLGeom in a BLAS of its own,
+  // for device programs that trace them directly
+  dco::OwlTraversable deviceOwlTraversable();
 #endif
 
   //=======================================================
@@ -239,6 +254,7 @@ struct DeviceBVH
 
 #ifdef WITH_OWL
   DeviceOwlAccelRef     m_owlAccel;
+  dco::OwlTraversable   m_owlTraversable{};
   aabb                  m_owlBounds;
   // group level: the BLSs' geoms; group and world level: BLASes/TLASes
   std::vector<OWLGeom>  m_owlGeoms;
@@ -677,6 +693,7 @@ void DeviceBVH<P>::rebuildDeviceOwlAccel() {
 
   releaseOwl();
   m_owlAccel = {};
+  m_owlTraversable = {};
 
   // the primitives are in device memory that is accessible on the host
   // (see DeviceArray)
@@ -821,6 +838,34 @@ void DeviceBVH<P>::buildOwl(dco::OwlTLASRef &ref) {
   owlSBTChanged();
 
   ref.numInstances = m_numPrimitives;
+}
+
+template<typename P>
+dco::OwlTraversable DeviceBVH<P>::deviceOwlTraversable() {
+  rebuildDeviceOwlAccel();
+  if (m_owlTraversable.valid || m_numPrimitives == 0)
+    return m_owlTraversable;
+
+  OWLContext context = owlDeviceContext();
+  unsigned rayMask = 0;
+  OWLGeom geom = owlGeomCreate(context, owlTraversableGeomType<P>(rayMask));
+  owlGeomSetPrimCount(geom, m_numPrimitives);
+  owlGeomSetPointer(geom, "prims", m_primitives);
+  owlGeomSet1ui(geom, "localID", 0);
+  owlGeomSet1ui(geom, "rayMask", rayMask);
+  m_owlGeoms.push_back(geom);
+
+  // bounds programs run when user geometry BLASes are built
+  owlBuildProgramsIfChanged();
+
+  OWLGroup blas = owlUserGeomGroupCreate(context, 1, &geom);
+  owlGroupBuildAccel(blas);
+  m_owlGroups.push_back(blas);
+  owlSBTChanged();
+
+  m_owlTraversable.handle = owlGroupGetTraversable(blas, 0);
+  m_owlTraversable.valid = true;
+  return m_owlTraversable;
 }
 
 template<typename P>

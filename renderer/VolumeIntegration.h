@@ -371,56 +371,6 @@ inline float elementMarchVolume(ScreenSample &ss,
 // Ray marching 3DGS
 //=========================================================
 
-struct GaussianSplatIntersector : basic_intersector<GaussianSplatIntersector> {
-  using basic_intersector<GaussianSplatIntersector>::operator();
-
-  int count = 0;
-  #define K 32
-  struct {
-    float t;
-    float alpha;
-    int prim_id;
-    int geom_id;
-  } hits[K];
-
-  VSNRAY_FUNC
-  hit_record<Ray, primitive<unsigned>> operator()(const Ray &ray, const dco::Gaussian &g) {
-    auto hr = intersect(ray, g);
-
-    if (hr.hit) {
-      if (count < K) {
-        int i = count - 1;
-        while (i >= 0 && hr.t < hits[i].t) {
-          hits[i+1] = hits[i];
-          i--;
-        }
-        hits[i+1] = {hr.t, hr.u/*alpha*/, hr.prim_id, hr.geom_id};
-        count++;
-      }
-
-      // BVH traversal isn't guaranteed to be ordered. If the array is full but
-      // we found a closer hit than the furthest, insert that:
-      else {
-        if (hr.t < hits[K-1].t) {
-          int i = K-2;
-          while (i >= 0 && hr.t < hits[i].t) {
-            hits[i+1] = hits[i];
-            i--;
-          }
-          hits[i+1] = {hr.t, hr.u/*alpha*/, hr.prim_id, hr.geom_id};
-        }
-      }
-    }
-
-    // Only report hits for node culling. "Real" hits are checked for
-    // by inspecting this->count
-    hit_record<Ray, primitive<unsigned>> result;
-    result.hit = (count == K);
-    result.t   = result.hit ? hits[K-1].t : FLT_MAX;
-    return result;
-  }
-};
-
 VSNRAY_FUNC
 inline float rayMarchGaussianSplats(ScreenSample &ss,
                                     const DeviceObjectRegistry &onDevice,
@@ -435,15 +385,11 @@ inline float rayMarchGaussianSplats(ScreenSample &ss,
   float transmittance = 1.f;
   float t = FLT_MAX;
 
-#ifdef WITH_OWL
-  // (splat BVHs not supported with OWL yet)
-  alpha = 0.f;
-  return t;
-#endif
-
   for (;;)  {
-    GaussianSplatIntersector isect;
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+    dco::GaussianSplatIntersector isect;
+#if defined(WITH_OWL)
+    dco::intersectSplats(ray,vol.asGaussianSplat.splatAccel,isect);
+#elif defined(WITH_CUDA) || defined(WITH_HIP)
     auto hr = intersect_ray1_cwbvh<detail::ClosestHit>(ray,vol.asGaussianSplat.splatBVH,isect);
 #else
     auto hr = intersect_ray1_bvhN<detail::ClosestHit>(ray,vol.asGaussianSplat.splatBVH,isect);

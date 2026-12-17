@@ -77,16 +77,18 @@ struct OwlBLASRef
 
 // World level //
 
+// Trivial, so that unions can hold it (dco::Volume); value-initialized
+// ({}), it is invalid
 struct OwlTraversable
 {
-  OptixTraversableHandle handle{};
-  bool valid{false}; // (handles aren't integers everywhere)
+  OptixTraversableHandle handle;
+  bool valid; // (handles aren't integers everywhere)
 };
 
 struct OwlTLASRef
 {
-  OwlTraversable surfaces;
-  OwlTraversable volumes;
+  OwlTraversable surfaces{};
+  OwlTraversable volumes{};
   unsigned numInstances{0};
 
   VSNRAY_FUNC unsigned num_primitives() const
@@ -96,34 +98,26 @@ struct OwlTLASRef
 // Tracing //
 
 // Per-ray data: the ray (incl. its intersection mask and prd) and the
-// closest hit found so far
+// closest hit found so far. PRDs of other ray kinds begin with one, so
+// that programs can read the ray of any PRD
 struct OwlAccelPRD
 {
   Ray ray;
   hit_record<Ray, primitive<unsigned>> hr;
 };
 
-// Closest hit for rays, any hit for shadow rays, as with Visionaray BVHs.
-// Only device programs trace (VSNRAY_OWL_DEVICE_CODE); host code compiles
-// this, but never calls it
-template <typename RayType>
+// Traces prd.ray through accel; PRD begins with an OwlAccelPRD. Only device
+// programs trace (VSNRAY_OWL_DEVICE_CODE); host code compiles this, but
+// never calls it
+template <typename PRD>
 VSNRAY_FUNC
-inline hit_record<Ray, primitive<unsigned>> intersect(
-    const RayType &ray, const OwlTraversable &accel)
+inline void owlTrace(const OwlTraversable &accel, PRD &prd, unsigned flags)
 {
-  OwlAccelPRD prd;
-  prd.ray = ray;
-  prd.hr.hit = false;
-  prd.hr.t = FLT_MAX;
-
 #ifdef VSNRAY_OWL_DEVICE_CODE
   if (!accel.valid)
-    return prd.hr;
+    return;
 
-  unsigned flags = OPTIX_RAY_FLAG_DISABLE_ANYHIT;
-  if (std::is_same<RayType, ShadowRay>::value)
-    flags |= OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT;
-
+  const Ray &ray = ((OwlAccelPRD &)prd).ray;
   uint32_t p0, p1;
   owl::packPointer(&prd, p0, p1);
   optixTrace(accel.handle,
@@ -139,6 +133,25 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
              /*missSBTIndex:*/0,
              p0,
              p1);
+#endif
+}
+
+// Closest hit for rays, any hit for shadow rays, as with Visionaray BVHs
+template <typename RayType>
+VSNRAY_FUNC
+inline hit_record<Ray, primitive<unsigned>> intersect(
+    const RayType &ray, const OwlTraversable &accel)
+{
+  OwlAccelPRD prd;
+  prd.ray = ray;
+  prd.hr.hit = false;
+  prd.hr.t = FLT_MAX;
+
+#ifdef VSNRAY_OWL_DEVICE_CODE
+  unsigned flags = OPTIX_RAY_FLAG_DISABLE_ANYHIT;
+  if (std::is_same<RayType, ShadowRay>::value)
+    flags |= OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT;
+  owlTrace(accel, prd, flags);
 #endif
 
   return prd.hr;

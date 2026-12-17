@@ -115,6 +115,35 @@ VSNRAY_OWL_USER_GEOM_PROGRAMS(BezierCurve, visionaray::dco::BezierCurve)
 VSNRAY_OWL_USER_GEOM_PROGRAMS(ISOSurface, visionaray::dco::ISOSurface)
 VSNRAY_OWL_USER_GEOM_PROGRAMS(Volume, visionaray::dco::Volume)
 
+// Gaussian splats: closest hit, or gather the closest splats for rays with
+// Ray::GaussianResponse (see dco::intersectSplats()) //
+
+OPTIX_BOUNDS_PROGRAM(GaussianBounds)(
+    const void *geomData, owl::box3f &result, int primID)
+{
+  visionaray::dco::userGeomBounds<visionaray::dco::Gaussian>(geomData, result, primID);
+}
+
+OPTIX_INTERSECT_PROGRAM(GaussianIntersect)()
+{
+  using namespace visionaray;
+  using namespace visionaray::dco;
+
+  OwlSplatPRD &prd = owl::getPRD<OwlSplatPRD>();
+  if (!(prd.base.ray.intersectionMask & Ray::GaussianResponse)) {
+    userGeomIntersect<Gaussian>();
+    return;
+  }
+
+  const auto &gd = owl::getProgramData<OwlUserGeomData<Gaussian>>();
+  const Ray ray = objectRay(prd.base.ray);
+  auto hr = prd.isect(ray, gd.prims[optixGetPrimitiveIndex()]);
+
+  // full: splats behind the farthest one gathered are culled
+  if (hr.hit && hr.t < ray.tmax)
+    optixReportIntersection(hr.t, 0);
+}
+
 // Rays that miss leave the PRD's hit record as it is
 OPTIX_MISS_PROGRAM(OwlAccelMiss)()
 {

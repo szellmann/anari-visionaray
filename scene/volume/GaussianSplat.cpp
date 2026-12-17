@@ -93,7 +93,9 @@ void GaussianSplat::finalize()
 
   vvol.bounds = m_bounds;
   vvol.unitDistance = 1.f; // ignored (TODO?)
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_OWL)
+  vvol.asGaussianSplat.splatAccel = m_splatBVH.deviceOwlTraversable();
+#elif defined(WITH_CUDA) || defined(WITH_HIP)
   vvol.asGaussianSplat.splatBVH = m_splatBVH.deviceCWBVH();
 #else
   vvol.asGaussianSplat.splatBVH = m_splatBVH.deviceBVH4();

@@ -5,6 +5,7 @@
 
 #include "dco/SpatialField.h"
 #include "dco/DDA.h"
+#include "dco/OwlAccel.h"
 
 namespace visionaray::dco {
 
@@ -28,6 +29,10 @@ struct GaussianSplat
   hip_cwbvh<Gaussian>::bvh_ref splatBVH;
 #else
   bvh4<Gaussian>::bvh_ref splatBVH;
+#endif
+#ifdef WITH_OWL
+  // the splats as an OWL user geometry, traced instead of splatBVH
+  OwlTraversable splatAccel;
 #endif
   Array primitives;
   Array colors;
@@ -312,6 +317,86 @@ VSNRAY_FUNC inline void split_primitive(
   // TODO: implement this to support SBVHs
 }
 
+// The K closest splats along a ray, sorted by distance //
+
+struct GaussianSplatIntersector : basic_intersector<GaussianSplatIntersector> {
+  using basic_intersector<GaussianSplatIntersector>::operator();
+
+  static constexpr int K = 32;
+
+  int count = 0;
+  struct {
+    float t;
+    float alpha;
+    int prim_id;
+    int geom_id;
+  } hits[K];
+
+  VSNRAY_FUNC
+  hit_record<Ray, primitive<unsigned>> operator()(const Ray &ray, const Gaussian &g) {
+    auto hr = intersect(ray, g);
+
+    if (hr.hit) {
+      if (count < K) {
+        int i = count - 1;
+        while (i >= 0 && hr.t < hits[i].t) {
+          hits[i+1] = hits[i];
+          i--;
+        }
+        hits[i+1] = {hr.t, hr.u/*alpha*/, hr.prim_id, hr.geom_id};
+        count++;
+      }
+
+      // BVH traversal isn't guaranteed to be ordered. If the array is full but
+      // we found a closer hit than the furthest, insert that:
+      else {
+        if (hr.t < hits[K-1].t) {
+          int i = K-2;
+          while (i >= 0 && hr.t < hits[i].t) {
+            hits[i+1] = hits[i];
+            i--;
+          }
+          hits[i+1] = {hr.t, hr.u/*alpha*/, hr.prim_id, hr.geom_id};
+        }
+      }
+    }
+
+    // Only report hits for node culling. "Real" hits are checked for
+    // by inspecting this->count
+    hit_record<Ray, primitive<unsigned>> result;
+    result.hit = (count == K);
+    result.t   = result.hit ? hits[K-1].t : FLT_MAX;
+    return result;
+  }
+};
+
+#ifdef WITH_OWL
+// Per-ray data of rays that gather splats (Ray::GaussianResponse): the
+// intersect program of the splats inserts into isect, and once that is
+// full, reports a hit at its farthest distance, so that traversal culls
+// splats behind it (see DeviceBVH_optix.cu)
+struct OwlSplatPRD
+{
+  OwlAccelPRD base;
+  GaussianSplatIntersector isect;
+};
+
+VSNRAY_FUNC
+inline void intersectSplats(
+    const Ray &ray, const OwlTraversable &accel, GaussianSplatIntersector &isect)
+{
+  OwlSplatPRD prd;
+  prd.base.ray = ray;
+  prd.base.hr.hit = false;
+  prd.base.hr.t = FLT_MAX;
+  prd.isect = isect;
+#ifdef VSNRAY_OWL_DEVICE_CODE
+  owlTrace(accel, prd, OPTIX_RAY_FLAG_DISABLE_ANYHIT);
+#endif
+  isect = prd.isect;
+}
+#endif
+
 VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersect(Ray ray, const Volume &vol)
 {
@@ -347,7 +432,8 @@ inline hit_record<Ray, primitive<unsigned>> intersect(Ray ray, const Volume &vol
 
   if (vol.type == Volume::GaussianSplat) {
 #if defined(WITH_OWL)
-    // (splat BVHs not supported with OWL yet)
+    // (not supported with OWL yet: this runs in the intersect program of
+    // volumes, and OptiX doesn't trace from intersect programs)
     return hr;
 #elif defined(WITH_CUDA) || defined(WITH_HIP)
     default_intersector isect;
