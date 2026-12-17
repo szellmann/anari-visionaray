@@ -539,12 +539,21 @@ inline dco::AttributeRec getAttributes(const dco::Geometry &geom,
   return res;
 }
 
+// Out of line, getSample() keeps the CUDA kernels much smaller. Not so with
+// OWL: OWL fixes the OptiX continuation stack at 2 KB, which the raycaster's
+// raygen program about fills already. Calling getSample() out of line
+// overflows that stack, and the raycaster silently reads garbage
 VSNRAY_FUNC
-inline vec4 getSample(const dco::Sampler &samp,
-                      const DeviceObjectRegistry &onDevice,
-                      const dco::AttributeRec &attribs,
-                      float3 objPos,
-                      unsigned primID)
+#if defined(__CUDACC__) && !defined(VSNRAY_OWL_DEVICE_CODE)
+static __noinline__
+#else
+inline
+#endif
+vec4 getSample(const dco::Sampler &samp,
+               const DeviceObjectRegistry &onDevice,
+               const dco::AttributeRec &attribs,
+               float3 objPos,
+               unsigned primID)
 {
   if (samp.type == dco::Sampler::Primitive) {
     const TypeInfo &info = samp.asPrimitive.typeInfo;

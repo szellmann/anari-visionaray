@@ -108,7 +108,12 @@ VSNRAY_FUNC inline void prepareNextRay(ShadeState &shadeState,
 }
 
 VSNRAY_FUNC
-inline void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
+#ifdef __CUDACC__
+static __noinline__
+#else
+inline
+#endif
+void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
     const DeviceObjectRegistry &onDevice, const RendererState &rendererState,
     const HitRec &hitRec,
     ShadeState &shadeState,
