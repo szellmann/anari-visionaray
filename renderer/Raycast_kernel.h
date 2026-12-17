@@ -269,13 +269,7 @@ inline void renderPixelRaycast(int x, int y,
   ScreenSample ss{x, y, frameID, size, {/*no RNG*/}};
   Ray ray;
 
-#ifdef _MSC_VER
-  uint64_t clock_begin = clock();
-#elif defined(VSNRAY_OWL_DEVICE_CODE)
-  uint64_t clock_begin = ::clock64(); // the device's (CUDA's)
-#else
-  uint64_t clock_begin = clock64();
-#endif
+  uint64_t clock_begin = cycleCounter();
 
   float4 accumColor{0.f};
   PixelSample firstSample;
@@ -306,13 +300,7 @@ inline void renderPixelRaycast(int x, int y,
   //   accumColor = float4(1.f) - accumColor;
   // }
 
-#ifdef _MSC_VER
-  uint64_t clock_end = clock();
-#elif defined(VSNRAY_OWL_DEVICE_CODE)
-  uint64_t clock_end = ::clock64(); // the device's (CUDA's)
-#else
-  uint64_t clock_end = clock64();
-#endif
+  uint64_t clock_end = cycleCounter();
   if (rendererState.heatMapEnabled > 0.f) {
       float t = (clock_end - clock_begin)
           * (rendererState.heatMapScale / spp);

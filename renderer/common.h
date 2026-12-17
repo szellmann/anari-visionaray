@@ -11,6 +11,18 @@
 namespace visionaray {
 
 VSNRAY_FUNC
+inline uint64_t cycleCounter()
+{
+#if defined(__CUDA_ARCH__) || defined(VSNRAY_OWL_DEVICE_CODE)
+  return ::clock64();
+#elif defined(_MSC_VER) || defined(__CUDACC__) || defined(__HIPCC__)
+  return clock();
+#else
+  return clock64();
+#endif
+}
+
+VSNRAY_FUNC
 inline float epsilonFrom(const vec3 &P, const vec3 &dir, float t)
 {
   constexpr float ulpEpsilon = 0x1.fp-18;
