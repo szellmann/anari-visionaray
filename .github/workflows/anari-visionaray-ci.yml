@@ -14,13 +14,20 @@ jobs:
         os: [ubuntu-24.04, macos-15, windows-2022]
         config: [Release, Debug]
         cuda: [ON, OFF]
+        owl: [OFF]
         exclude:
           - os: macos-15
             cuda: ON
           - os: windows-2022
             cuda: ON
+        include:
+          # The OWL device, with NVIDIA OWL (on OptiX)
+          - os: ubuntu-24.04
+            config: Release
+            cuda: ON
+            owl: ON
 
-    name: OS ${{ matrix.os }} - config ${{ matrix.config }} - CUDA ${{ matrix.cuda }}
+    name: OS ${{ matrix.os }} - config ${{ matrix.config }} - CUDA ${{ matrix.cuda }} - OWL ${{ matrix.owl }}
 
     steps:
     - uses: actions/checkout@v3
@@ -94,6 +101,30 @@ jobs:
       run: >
         cmake --build ${{ github.workspace }}/visionaray_build --config ${{ matrix.config }} --target install
 
+    - name: Checkout OWL
+      if: matrix.owl == 'ON'
+      uses: actions/checkout@v3
+      with:
+        repository: NVIDIA/owl
+        path: ${{ github.workspace }}/owl
+        ref: main
+
+    # OWL comes with the OptiX headers it needs (3rdParty/optix). Its
+    # default CUDA architecture ("native") needs a GPU, runners have none
+    - name: Configure OWL
+      if: matrix.owl == 'ON'
+      run: >
+        cmake ${{ github.workspace }}/owl -B ${{ github.workspace }}/owl_build
+        -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/opt
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_CUDA_ARCHITECTURES=75
+        -DOWL_BUILD_SAMPLES:BOOL=OFF
+
+    - name: Build and install OWL
+      if: matrix.owl == 'ON'
+      run: >
+        cmake --build ${{ github.workspace }}/owl_build --config Release --target install
+
     - name: Configure
       env:
         CMAKE_PREFIX_PATH: ${{ github.workspace }}/opt
@@ -103,6 +134,7 @@ jobs:
         -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/build/install
         -DBUILD_SHARED_LIBS:BOOL=ON
         -DANARI_VISIONARAY_ENABLE_CUDA:BOOL=${{ matrix.cuda }}
+        -DANARI_VISIONARAY_ENABLE_OWL:BOOL=${{ matrix.owl }}
 
     - name: Build and install
       run: cmake --build ${{ github.workspace }}/build --config ${{ matrix.config }} --target install
