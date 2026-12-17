@@ -26,6 +26,10 @@ jobs:
             config: Release
             cuda: ON
             owl: ON
+          - os: windows-2022
+            config: Release
+            cuda: ON
+            owl: ON
 
     name: OS ${{ matrix.os }} - config ${{ matrix.config }} - CUDA ${{ matrix.cuda }} - OWL ${{ matrix.owl }}
 
@@ -56,6 +60,16 @@ jobs:
       run: |
         echo "/usr/local/cuda-12.6/bin" >> $GITHUB_PATH
         echo "LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:$LD_LIBRARY_PATH" >> $GITHUB_ENV
+
+    - name: Install CUDA (Windows)
+      if: >-
+        matrix.os == 'windows-2022' &&
+        matrix.cuda == 'ON'
+      uses: Jimver/cuda-toolkit@v0.2.36
+      with:
+        cuda: '12.6.3'
+        method: network
+        sub-packages: '["nvcc", "cudart", "thrust", "curand", "curand_dev", "visual_studio_integration"]'
 
     - name: Checkout ANARI-SDK
       uses: actions/checkout@v3
