@@ -13,66 +13,107 @@
 #undef __CUDA_ARCH__
 #endif
 // ours
-#include "dco/Instance.h"
+#include "dco/BLS.h"
 #include "dco/OwlAccel.h"
 
-// OWL device programs of DeviceBVH<P>::deviceOwlAccel(): user geometries
-// over primitives P, embedded as DeviceBVH_optix_ptx. The programs of a
-// primitive type are named <P>Bounds and <P>Intersect (see
-// OwlAccelPrograms<P> in DeviceBVH.h)
+// OWL device programs of the OWLGeoms of BLSs (see DeviceBVH<P>::buildOwl()),
+// embedded as DeviceBVH_optix_ptx. Triangles are OptiX triangles with a
+// closest hit program; other primitives P are user geometries with
+// programs <name>Bounds and <name>Intersect (see owlUserGeomType())
 
 namespace visionaray::dco {
 
+// The ray in object space (that of the instance's group)
+__device__ inline Ray objectRay(const Ray &worldRay)
+{
+  const auto ori = optixGetObjectRayOrigin();
+  const auto dir = optixGetObjectRayDirection();
+  Ray ray = worldRay;
+  ray.ori = vec3(ori.x, ori.y, ori.z);
+  ray.dir = vec3(dir.x, dir.y, dir.z);
+  ray.tmin = optixGetRayTmin();
+  ray.tmax = optixGetRayTmax(); // the closest hit so far
+  return ray;
+}
+
 template <typename P>
-__device__ inline void owlAccelBounds(
+__device__ inline void userGeomBounds(
     const void *geomData, owl::box3f &result, int primID)
 {
-  const auto &gd = *(const OwlAccelGeomData<P> *)geomData;
+  const auto &gd = *(const OwlUserGeomData<P> *)geomData;
   aabb bounds = get_bounds(gd.prims[primID]);
   result = owl::box3f(owl::vec3f(bounds.min.x, bounds.min.y, bounds.min.z),
                       owl::vec3f(bounds.max.x, bounds.max.y, bounds.max.z));
 }
 
 template <typename P>
-__device__ inline void owlAccelIntersect()
+__device__ inline void userGeomIntersect()
 {
-  const auto &gd = owl::getProgramData<OwlAccelGeomData<P>>();
-  const int primID = optixGetPrimitiveIndex();
+  const auto &gd = owl::getProgramData<OwlUserGeomData<P>>();
   OwlAccelPRD &prd = owl::getPRD<OwlAccelPRD>();
 
-  // only hits closer than the closest one so far count
-  Ray ray = prd.ray;
-  ray.tmax = optixGetRayTmax();
+  if (!(prd.ray.intersectionMask & gd.rayMask))
+    return;
 
-  hit_record<Ray, primitive<unsigned>> hr;
-  if (prd.shadow) {
-    ShadowRay shadowRay;
-    static_cast<Ray &>(shadowRay) = ray;
-    hr = intersect(shadowRay, gd.prims[primID]);
-  } else {
-    hr = intersect(ray, gd.prims[primID]);
-  }
+  const Ray ray = objectRay(prd.ray);
+  auto hr = intersect(ray, gd.prims[optixGetPrimitiveIndex()]);
 
   // accepted only if closer than the closest hit so far
-  if (hr.hit && optixReportIntersection(hr.t, 0))
+  if (hr.hit && optixReportIntersection(hr.t, 0)) {
+    hr.geom_id = gd.localID;
+    hr.inst_id = optixGetInstanceId();
+    hr.isect_pos = ray.ori + hr.t * ray.dir;
     prd.hr = hr;
+  }
 }
 
 } // namespace visionaray::dco
 
-// Instances //
+// Triangles //
 
-OPTIX_BOUNDS_PROGRAM(InstanceBounds)(
-    const void *geomData, owl::box3f &result, int primID)
+OPTIX_CLOSEST_HIT_PROGRAM(TrianglesClosestHit)()
 {
-  visionaray::dco::owlAccelBounds<visionaray::dco::Instance>(
-      geomData, result, primID);
+  using namespace visionaray;
+  using namespace visionaray::dco;
+
+  const auto &gd = owl::getProgramData<OwlTrianglesGeomData>();
+  OwlAccelPRD &prd = owl::getPRD<OwlAccelPRD>();
+
+  const Ray ray = objectRay(prd.ray);
+  const auto uv = optixGetTriangleBarycentrics();
+
+  hit_record<Ray, primitive<unsigned>> hr;
+  hr.hit = true;
+  hr.t = ray.tmax;
+  hr.u = uv.x;
+  hr.v = uv.y;
+  hr.prim_id = gd.prims[optixGetPrimitiveIndex()].prim_id;
+  hr.geom_id = gd.localID;
+  hr.inst_id = optixGetInstanceId();
+  hr.isect_pos = ray.ori + hr.t * ray.dir;
+  prd.hr = hr;
 }
 
-OPTIX_INTERSECT_PROGRAM(InstanceIntersect)()
-{
-  visionaray::dco::owlAccelIntersect<visionaray::dco::Instance>();
-}
+// User geometries //
+
+#define VSNRAY_OWL_USER_GEOM_PROGRAMS(name, P)                              \
+  OPTIX_BOUNDS_PROGRAM(name##Bounds)(                                       \
+      const void *geomData, owl::box3f &result, int primID)                 \
+  {                                                                         \
+    visionaray::dco::userGeomBounds<P>(geomData, result, primID);           \
+  }                                                                         \
+                                                                            \
+  OPTIX_INTERSECT_PROGRAM(name##Intersect)()                                \
+  {                                                                         \
+    visionaray::dco::userGeomIntersect<P>();                                \
+  }
+
+VSNRAY_OWL_USER_GEOM_PROGRAMS(Sphere, visionaray::dco::Sphere)
+VSNRAY_OWL_USER_GEOM_PROGRAMS(Cone, visionaray::dco::Cone)
+VSNRAY_OWL_USER_GEOM_PROGRAMS(Cylinder, visionaray::dco::Cylinder)
+VSNRAY_OWL_USER_GEOM_PROGRAMS(BezierCurve, visionaray::dco::BezierCurve)
+VSNRAY_OWL_USER_GEOM_PROGRAMS(ISOSurface, visionaray::dco::ISOSurface)
+VSNRAY_OWL_USER_GEOM_PROGRAMS(Volume, visionaray::dco::Volume)
 
 // Rays that miss leave the PRD's hit record as it is
 OPTIX_MISS_PROGRAM(OwlAccelMiss)()

@@ -5,6 +5,11 @@
 
 // std
 #include <cstdlib>
+#ifdef WITH_OWL
+#include <cstddef>
+#include <type_traits>
+#include <vector>
+#endif
 // visionaray
 #include "visionaray/bvh.h"
 #if defined(WITH_CUDA)
@@ -22,7 +27,10 @@
 #include "TimeStamp.h"
 #include "VisionarayGlobalState.h"
 #ifdef WITH_OWL
+#include "dco/BLS.h"
+#include "dco/Instance.h"
 #include "dco/OwlAccel.h"
+#include "DeviceArray.h"
 #include "OwlContext.h"
 // the OWL accels' device programs (see DeviceBVH_optix.cu)
 extern "C" char DeviceBVH_optix_ptx[];
@@ -35,17 +43,15 @@ extern "C" char DeviceBVH_optix_ptx[];
 namespace visionaray {
 
 #ifdef WITH_OWL
-// Names of the bounds and intersect programs of OWL user geometries over
-// primitives P (see DeviceBVH_optix.cu)
+// OWL accel refs of DeviceBVH<P>, by level (see dco/OwlAccel.h)
 template <typename P>
-struct OwlAccelPrograms;
+struct OwlAccelRefType { typedef dco::OwlGeomRef type; };
 
 template <>
-struct OwlAccelPrograms<dco::Instance>
-{
-  static constexpr const char *bounds = "InstanceBounds";
-  static constexpr const char *intersect = "InstanceIntersect";
-};
+struct OwlAccelRefType<dco::BLS> { typedef dco::OwlBLASRef type; };
+
+template <>
+struct OwlAccelRefType<dco::Instance> { typedef dco::OwlTLASRef type; };
 
 // The module with the programs of all OWL accels; created once, like
 // the context
@@ -62,25 +68,86 @@ inline OWLModule owlAccelModule()
   return module;
 }
 
-// The user geometry type over primitives P; created once per type
-template <typename P>
-inline OWLGeomType owlAccelGeomType()
+// Geometry types of the OWLGeoms of BLSs (programs in DeviceBVH_optix.cu);
+// created once each
+inline OWLGeomType owlTrianglesGeomType()
 {
   static OWLGeomType type = []() {
-    OWLContext context = owlDeviceContext();
+    typedef dco::OwlTrianglesGeomData GD;
     OWLVarDecl vars[] = {
-      { "prims", OWL_RAW_POINTER, OWL_OFFSETOF(dco::OwlAccelGeomData<P>, prims) },
+      { "prims", OWL_RAW_POINTER, (uint32_t)offsetof(GD, prims) },
+      { "localID", OWL_UINT, (uint32_t)offsetof(GD, localID) },
       { nullptr }
     };
     OWLGeomType t = owlGeomTypeCreate(
-        context, OWL_GEOM_USER, sizeof(dco::OwlAccelGeomData<P>), vars, -1);
-    owlGeomTypeSetBoundsProg(t, owlAccelModule(), OwlAccelPrograms<P>::bounds);
-    owlGeomTypeSetIntersectProg(
-        t, 0, owlAccelModule(), OwlAccelPrograms<P>::intersect);
+        owlDeviceContext(), OWL_GEOM_TRIANGLES, sizeof(GD), vars, -1);
+    owlGeomTypeSetClosestHit(t, 0, owlAccelModule(), "TrianglesClosestHit");
     owlProgramsChanged();
     return t;
   }();
   return type;
+}
+
+// program names must stay valid (string literals)
+template <typename P>
+inline OWLGeomType owlUserGeomType(const char *bounds, const char *intersect)
+{
+  static OWLGeomType type = [bounds, intersect]() {
+    typedef dco::OwlUserGeomData<P> GD;
+    OWLVarDecl vars[] = {
+      { "prims", OWL_RAW_POINTER, (uint32_t)offsetof(GD, prims) },
+      { "localID", OWL_UINT, (uint32_t)offsetof(GD, localID) },
+      { "rayMask", OWL_UINT, (uint32_t)offsetof(GD, rayMask) },
+      { nullptr }
+    };
+    OWLGeomType t = owlGeomTypeCreate(
+        owlDeviceContext(), OWL_GEOM_USER, sizeof(GD), vars, -1);
+    owlGeomTypeSetBoundsProg(t, owlAccelModule(), bounds);
+    owlGeomTypeSetIntersectProg(t, 0, owlAccelModule(), intersect);
+    owlProgramsChanged();
+    return t;
+  }();
+  return type;
+}
+
+// User geometry type and intersection mask bits of a BLS type
+inline OWLGeomType owlUserGeomType(dco::BLS::Type type, unsigned &rayMask)
+{
+  switch (type) {
+  case dco::BLS::Sphere:
+    rayMask = Ray::Sphere;
+    return owlUserGeomType<dco::Sphere>("SphereBounds", "SphereIntersect");
+  case dco::BLS::Cone:
+    rayMask = Ray::Cone;
+    return owlUserGeomType<dco::Cone>("ConeBounds", "ConeIntersect");
+  case dco::BLS::Cylinder:
+    rayMask = Ray::Cylinder;
+    return owlUserGeomType<dco::Cylinder>("CylinderBounds", "CylinderIntersect");
+  case dco::BLS::BezierCurve:
+    rayMask = Ray::BezierCurve;
+    return owlUserGeomType<dco::BezierCurve>("BezierCurveBounds", "BezierCurveIntersect");
+  case dco::BLS::ISOSurface:
+    rayMask = Ray::ISOSurface;
+    return owlUserGeomType<dco::ISOSurface>("ISOSurfaceBounds", "ISOSurfaceIntersect");
+  case dco::BLS::Volume:
+    rayMask = Ray::Volume | Ray::VolumeBounds;
+    return owlUserGeomType<dco::Volume>("VolumeBounds", "VolumeIntersect");
+  default:
+    rayMask = 0;
+    return nullptr;
+  }
+}
+
+inline void owlReleaseGeom(OWLGeom geom)
+{
+  if (geom)
+    owlGeomRelease(geom);
+}
+
+inline void owlReleaseGroup(OWLGroup group)
+{
+  if (group)
+    owlGroupRelease(group);
 }
 #endif
 
@@ -106,6 +173,12 @@ struct DeviceBVH
 #endif
 
   DeviceBVH(VisionarayGlobalState *s);
+#ifdef WITH_OWL
+  // owns OWL objects
+  ~DeviceBVH();
+  DeviceBVH(const DeviceBVH &) = delete;
+  DeviceBVH &operator=(const DeviceBVH &) = delete;
+#endif
 
   void update(const P *prims, unsigned numPrims, unsigned flags);
 
@@ -117,15 +190,14 @@ struct DeviceBVH
   typename DeviceBVH8::bvh_ref  deviceBVH8();
   typename DeviceCWBVH::bvh_ref deviceCWBVH();
 #ifdef WITH_OWL
-  // OWL user geometry accel over the primitives, traversed with
-  // optixTrace() (see dco/OwlAccel.h)
-  typedef dco::OwlAccelRef<P> DeviceOwlAccelRef;
+  // OWL accel: geometry data, BLASes or TLASes, depending on the
+  // level of P (see dco/OwlAccel.h)
+  typedef typename OwlAccelRefType<P>::type DeviceOwlAccelRef;
   DeviceOwlAccelRef deviceOwlAccel();
 #endif
 
   //=======================================================
-  // get BVH bounds, *no BVH rebuilds* (unless only an OWL
-  // accel was built, which doesn't provide its bounds)
+  // get BVH bounds, *no BVH rebuilds*
   //=======================================================
   aabb getBounds();
 
@@ -144,6 +216,10 @@ struct DeviceBVH
   void rebuildDeviceCWBVH();
 #ifdef WITH_OWL
   void rebuildDeviceOwlAccel();
+  void buildOwl(dco::OwlGeomRef &ref);
+  void buildOwl(dco::OwlBLASRef &ref);
+  void buildOwl(dco::OwlTLASRef &ref);
+  void releaseOwl();
 #endif
 
   template<typename DST_T, typename SRC_T>
@@ -162,10 +238,14 @@ struct DeviceBVH
   DeviceCWBVH     m_deviceCWBVH;
 
 #ifdef WITH_OWL
-  // created on first build, reused by later rebuilds (not released yet)
-  OWLGeom           m_owlGeom{nullptr};
-  OWLGroup          m_owlGroup{nullptr};
-  DeviceOwlAccelRef m_owlAccel;
+  DeviceOwlAccelRef     m_owlAccel;
+  aabb                  m_owlBounds;
+  // group level: the BLSs' geoms; group and world level: BLASes/TLASes
+  std::vector<OWLGeom>  m_owlGeoms;
+  std::vector<OWLGroup> m_owlGroups;
+  // geometry level, triangles: vertices and indices
+  DeviceArray<vec3f>    m_owlVertices;
+  DeviceArray<vec3i>    m_owlIndices;
 #endif
 
   const P        *m_primitives{nullptr};
@@ -191,7 +271,19 @@ struct DeviceBVH
 
 template<typename P>
 DeviceBVH<P>::DeviceBVH(VisionarayGlobalState *s) : m_state(s)
-{}
+{
+#ifdef WITH_OWL
+  m_owlBounds.invalidate();
+#endif
+}
+
+#ifdef WITH_OWL
+template<typename P>
+DeviceBVH<P>::~DeviceBVH()
+{
+  releaseOwl();
+}
+#endif
 
 template<typename P>
 void DeviceBVH<P>::update(const P *prims, unsigned numPrims, unsigned flags)
@@ -238,14 +330,9 @@ typename DeviceBVH<P>::DeviceOwlAccelRef DeviceBVH<P>::deviceOwlAccel() {
 template<typename P>
 aabb DeviceBVH<P>::getBounds() {
 #ifdef WITH_OWL
-  // OWL doesn't provide the bounds of its accels: if no other BVH was
-  // built, build the (device) BVH2 for them
-  if (m_owlAccel.num_primitives()
-      && !m_hostBVH2.num_nodes() && !m_hostBVH4.num_nodes()
-      && !m_hostBVH8.num_nodes() && !m_hostCWBVH.num_nodes()
-      && !m_deviceBVH2.num_nodes() && !m_deviceBVH4.num_nodes()
-      && !m_deviceBVH8.num_nodes() && !m_deviceCWBVH.num_nodes()) {
-    rebuildDeviceBVH2();
+  // OWL accels don't provide their bounds: computed when they're built
+  if (m_deviceRebuild.OWL != 0 && m_deviceRebuild.OWL == lastRebuildTime()) {
+    return m_owlBounds;
   }
 #endif
 
@@ -588,30 +675,162 @@ void DeviceBVH<P>::rebuildDeviceOwlAccel() {
     return;
   }
 
-  if (m_numPrimitives == 0) {
-    m_owlAccel = {};
-    m_deviceRebuild.OWL = newTimeStamp();
-    return;
+  releaseOwl();
+  m_owlAccel = {};
+
+  // the primitives are in device memory that is accessible on the host
+  // (see DeviceArray)
+  m_owlBounds.invalidate();
+  for (unsigned i = 0; i < m_numPrimitives; ++i) {
+    aabb bounds = get_bounds(m_primitives[i]);
+    if (bounds.valid())
+      m_owlBounds.insert(bounds);
   }
 
-  OWLContext context = owlDeviceContext();
-  if (!m_owlGeom) {
-    m_owlGeom = owlGeomCreate(context, owlAccelGeomType<P>());
-    m_owlGroup = owlUserGeomGroupCreate(context, 1, &m_owlGeom);
+  if (m_numPrimitives > 0) {
+    buildOwl(m_owlAccel);
   }
-
-  // the primitives are in device memory already
-  owlGeomSetPrimCount(m_owlGeom, m_numPrimitives);
-  owlGeomSetPointer(m_owlGeom, "prims", m_primitives);
-
-  owlBuildProgramsIfChanged();
-  owlGroupBuildAccel(m_owlGroup);
-  owlSBTChanged();
-
-  m_owlAccel.handle = owlGroupGetTraversable(m_owlGroup, 0);
-  m_owlAccel.numPrims = m_numPrimitives;
 
   m_deviceRebuild.OWL = newTimeStamp();
+}
+
+// Geometry level: the data of the OWLGeoms the groups create for BLSs
+template<typename P>
+void DeviceBVH<P>::buildOwl(dco::OwlGeomRef &ref) {
+  ref.prims = m_primitives;
+  ref.numPrims = m_numPrimitives;
+  ref.bounds = m_owlBounds;
+
+  if constexpr (std::is_same<P, basic_triangle<3,float>>::value) {
+    m_owlVertices = DeviceArray<vec3f>(m_numPrimitives * 3);
+    m_owlIndices = DeviceArray<vec3i>(m_numPrimitives);
+    vec3f *vertices = m_owlVertices.data();
+    vec3i *indices = m_owlIndices.data();
+    for (unsigned i = 0; i < m_numPrimitives; ++i) {
+      const P &tri = m_primitives[i];
+      vertices[i * 3] = tri.v1;
+      vertices[i * 3 + 1] = tri.v1 + tri.e1;
+      vertices[i * 3 + 2] = tri.v1 + tri.e2;
+      indices[i] = vec3i(i * 3, i * 3 + 1, i * 3 + 2);
+    }
+    ref.vertices = m_owlVertices.owlBuffer();
+    ref.indices = m_owlIndices.owlBuffer();
+  }
+}
+
+// Group level: one OWLGeom per BLS, in one BLAS per kind of geometry
+template<typename P>
+void DeviceBVH<P>::buildOwl(dco::OwlBLASRef &ref) {
+  OWLContext context = owlDeviceContext();
+  std::vector<OWLGeom> geoms[dco::OwlBLASRef::NumKinds];
+
+  for (unsigned i = 0; i < m_numPrimitives; ++i) {
+    const dco::BLS &bls = m_primitives[i];
+    const dco::OwlGeomRef &data = bls.asOwl;
+    if (data.numPrims == 0)
+      continue;
+
+    OWLGeom geom{nullptr};
+    if (bls.type == dco::BLS::Triangle || bls.type == dco::BLS::Quad) {
+      geom = owlGeomCreate(context, owlTrianglesGeomType());
+      owlTrianglesSetVertices(geom, data.vertices, data.numPrims * 3, sizeof(vec3f), 0);
+      owlTrianglesSetIndices(geom, data.indices, data.numPrims, sizeof(vec3i), 0);
+      geoms[dco::OwlBLASRef::Triangles].push_back(geom);
+    } else {
+      unsigned rayMask = 0;
+      OWLGeomType type = owlUserGeomType(bls.type, rayMask);
+      if (!type)
+        continue;
+      geom = owlGeomCreate(context, type);
+      owlGeomSetPrimCount(geom, data.numPrims);
+      owlGeomSet1ui(geom, "rayMask", rayMask);
+      geoms[bls.type == dco::BLS::Volume ? dco::OwlBLASRef::Volumes
+                                         : dco::OwlBLASRef::Surfaces].push_back(geom);
+    }
+    owlGeomSetPointer(geom, "prims", data.prims);
+    owlGeomSet1ui(geom, "localID", bls.localID);
+    m_owlGeoms.push_back(geom);
+  }
+
+  // bounds programs run when user geometry BLASes are built
+  owlBuildProgramsIfChanged();
+
+  for (int kind = 0; kind < dco::OwlBLASRef::NumKinds; ++kind) {
+    if (geoms[kind].empty())
+      continue;
+    OWLGroup blas = kind == dco::OwlBLASRef::Triangles
+        ? owlTrianglesGeomGroupCreate(context, geoms[kind].size(), geoms[kind].data())
+        : owlUserGeomGroupCreate(context, geoms[kind].size(), geoms[kind].data());
+    owlGroupBuildAccel(blas);
+    ref.blas[kind] = blas;
+    m_owlGroups.push_back(blas);
+  }
+  owlSBTChanged();
+
+  ref.numBLSs = m_numPrimitives;
+  ref.bounds = m_owlBounds;
+}
+
+// World level: a surface and a volume TLAS, with one entry per instance
+// and BLAS of its group (motion transforms: first transform only)
+template<typename P>
+void DeviceBVH<P>::buildOwl(dco::OwlTLASRef &ref) {
+  enum { SurfaceTLAS, VolumeTLAS, NumTLASs };
+  std::vector<OWLGroup> blases[NumTLASs];
+  std::vector<uint32_t> instIDs[NumTLASs];
+  std::vector<float> transforms[NumTLASs];
+
+  auto addEntry = [&](int tlas, OWLGroup blas, const dco::Instance &inst) {
+    if (!blas)
+      return;
+    // 4x3, column-major
+    const mat4 &m = inst.xfms[0];
+    blases[tlas].push_back(blas);
+    instIDs[tlas].push_back(inst.instID);
+    for (int col = 0; col < 4; ++col) {
+      transforms[tlas].push_back(m(col).x);
+      transforms[tlas].push_back(m(col).y);
+      transforms[tlas].push_back(m(col).z);
+    }
+  };
+
+  for (unsigned i = 0; i < m_numPrimitives; ++i) {
+    const dco::Instance &inst = m_primitives[i];
+    if (!inst.xfms || inst.len == 0)
+      continue;
+    addEntry(SurfaceTLAS, inst.theBVH.blas[dco::OwlBLASRef::Triangles], inst);
+    addEntry(SurfaceTLAS, inst.theBVH.blas[dco::OwlBLASRef::Surfaces], inst);
+    addEntry(VolumeTLAS, inst.theBVH.blas[dco::OwlBLASRef::Volumes], inst);
+  }
+
+  dco::OwlTraversable *traversables[NumTLASs] = { &ref.surfaces, &ref.volumes };
+  for (int t = 0; t < NumTLASs; ++t) {
+    if (blases[t].empty())
+      continue;
+    OWLGroup tlas = owlInstanceGroupCreate(owlDeviceContext(),
+                                           blases[t].size(),
+                                           blases[t].data(),
+                                           instIDs[t].data(),
+                                           transforms[t].data(),
+                                           OWL_MATRIX_FORMAT_OWL);
+    owlGroupBuildAccel(tlas);
+    traversables[t]->handle = owlGroupGetTraversable(tlas, 0);
+    traversables[t]->valid = true;
+    m_owlGroups.push_back(tlas);
+  }
+  owlSBTChanged();
+
+  ref.numInstances = m_numPrimitives;
+}
+
+template<typename P>
+void DeviceBVH<P>::releaseOwl() {
+  for (OWLGroup group : m_owlGroups)
+    owlReleaseGroup(group);
+  for (OWLGeom geom : m_owlGeoms)
+    owlReleaseGeom(geom);
+  m_owlGroups.clear();
+  m_owlGeoms.clear();
 }
 #endif
 

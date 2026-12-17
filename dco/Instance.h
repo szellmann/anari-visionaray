@@ -5,6 +5,7 @@
 
 #include "dco/common.h"
 #include "dco/BLS.h"
+#include "dco/OwlAccel.h"
 
 namespace visionaray::dco {
 
@@ -18,7 +19,10 @@ struct Instance
   unsigned userID;
   unsigned groupID;
   Uniform uniformAttributes[5];
-#ifdef WITH_CUDA
+#ifdef WITH_OWL
+  // the group's BLASes
+  OwlBLASRef theBVH;
+#elif defined(WITH_CUDA)
   cuda_bvh<BLS>::bvh_ref theBVH;
 #elif defined(WITH_HIP)
   hip_bvh<BLS>::bvh_ref theBVH;
@@ -45,12 +49,33 @@ inline Instance createInstance()
   return inst;
 }
 
+// Bounds of the group the instance refers to
+VSNRAY_FUNC
+inline bool hasGroupBounds(const Instance &inst)
+{
+#ifdef WITH_OWL
+  return inst.theBVH.num_primitives() > 0;
+#else
+  return inst.theBVH.num_nodes() > 0;
+#endif
+}
+
+VSNRAY_FUNC
+inline aabb groupBounds(const Instance &inst)
+{
+#ifdef WITH_OWL
+  return inst.theBVH.bounds;
+#else
+  return inst.theBVH.node(0).get_bounds();
+#endif
+}
+
 VSNRAY_FUNC
 inline aabb get_bounds(const Instance &inst)
 {
-  if (inst.type == Instance::Transform && inst.theBVH.num_nodes()) {
+  if (inst.type == Instance::Transform && hasGroupBounds(inst)) {
 
-    aabb bound = inst.theBVH.node(0).get_bounds();
+    aabb bound = groupBounds(inst);
     mat3f rot = inverse(inst.affineInv[0]);
     vec3f trans = -inst.transInv[0];
     auto verts = compute_vertices(bound);
@@ -61,11 +86,12 @@ inline aabb get_bounds(const Instance &inst)
       result.insert(v);
     }
     return result;
-  } else if (inst.type == Instance::MotionTransform && inst.len) {
+  } else if (inst.type == Instance::MotionTransform && inst.len
+          && hasGroupBounds(inst)) {
     aabb result;
     result.invalidate();
     for (unsigned i = 0; i < inst.len; ++i) {
-      aabb bound = inst.theBVH.node(0).get_bounds();
+      aabb bound = groupBounds(inst);
       mat3f rot = inverse(inst.affineInv[i]);
       vec3f trans = -inst.transInv[i];
       auto verts = compute_vertices(bound);
@@ -86,6 +112,8 @@ inline void split_primitive(
   assert(0);
 }
 
+#ifndef WITH_OWL
+// (with OWL, instances are TLAS entries, traversed by OptiX)
 template <typename RayType>
 VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersect(
@@ -129,5 +157,6 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
   }
   return hr;
 }
+#endif
 
 } // namespace dco

@@ -117,7 +117,9 @@ void Cone::finalize()
                BVH_FLAG_NO_STREAM_SYNCHRONIZE); // no spatial splits for cones yet!
 
   vBLS.type = dco::BLS::Cone;
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_OWL)
+  vBLS.asOwl = m_BVH.deviceOwlAccel();
+#elif defined(WITH_CUDA) || defined(WITH_HIP)
   vBLS.asCone = m_BVH.deviceCWBVH();
 #else
   vBLS.asCone = m_BVH.deviceBVH4();

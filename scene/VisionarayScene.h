@@ -58,7 +58,12 @@ struct VisionarayScene
   void attachVolume(dco::Volume vol, dco::BLS bls, unsigned userID=~0u);
   void attachLight(dco::Light light, unsigned userID=~0u);
   aabb getBounds();
+  // the group's accel, as instances refer to it
+#ifdef WITH_OWL
+  dco::OwlBLASRef refBVH();
+#else
   bvh_ref_t<dco::BLS> refBVH();
+#endif
   void copyToDevice();
 
  private:

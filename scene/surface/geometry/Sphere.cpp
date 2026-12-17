@@ -105,7 +105,9 @@ void Sphere::finalize()
                BVH_FLAG_ENABLE_SPATIAL_SPLITS | BVH_FLAG_NO_STREAM_SYNCHRONIZE);
 
   vBLS.type = dco::BLS::Sphere;
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_OWL)
+  vBLS.asOwl = m_BVH.deviceOwlAccel();
+#elif defined(WITH_CUDA) || defined(WITH_HIP)
   vBLS.asSphere = m_BVH.deviceCWBVH();
 #else
   vBLS.asSphere = m_BVH.deviceBVH4();

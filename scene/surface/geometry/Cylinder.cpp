@@ -110,7 +110,9 @@ void Cylinder::finalize()
                BVH_FLAG_NO_STREAM_SYNCHRONIZE); // no spatial splits for cyls yet!
 
   vBLS.type = dco::BLS::Cylinder;
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_OWL)
+  vBLS.asOwl = m_BVH.deviceOwlAccel();
+#elif defined(WITH_CUDA) || defined(WITH_HIP)
   vBLS.asCylinder = m_BVH.deviceCWBVH();
 #else
   vBLS.asCylinder = m_BVH.deviceBVH4();

@@ -7,6 +7,7 @@
 #include "dco/common.h"
 #include "dco/Surface.h"
 #include "dco/Volume.h"
+#include "dco/OwlAccel.h"
 
 namespace visionaray::dco {
 
@@ -30,7 +31,10 @@ struct BLS
   unsigned blsID{UINT_MAX};
   // ID local to the group the BLS is in
   unsigned localID;
-#ifdef WITH_CUDA
+#ifdef WITH_OWL
+  // the geometry's data, for the OWLGeom of the BLS (see dco/OwlAccel.h)
+  OwlGeomRef asOwl;
+#elif defined(WITH_CUDA)
   union {
     cuda_cwbvh<basic_triangle<3,float>>::bvh_ref asTriangle;
     cuda_cwbvh<basic_triangle<3,float>>::bvh_ref asQuad;
@@ -81,7 +85,10 @@ struct BLS
 VSNRAY_FUNC
 inline aabb get_bounds(const BLS &bls)
 {
-#if defined(WITH_HIP) && !defined(__HIP_DEVICE_COMPILE__)
+#if defined(WITH_OWL)
+  if (bls.asOwl.numPrims)
+    return bls.asOwl.bounds;
+#elif defined(WITH_HIP) && !defined(__HIP_DEVICE_COMPILE__)
   // with HIP we currently assume that TLSs are built on the host, so the
   // device-resident root node is staged back via hipMemcpy on the host pass;
   // the device pass falls through to the direct node access below.
@@ -136,6 +143,8 @@ inline void split_primitive(aabb &L, aabb &R, float plane, int axis, const BLS &
   assert(0);
 }
 
+#ifndef WITH_OWL
+// (with OWL, BLSs are OWLGeoms, traversed by OptiX)
 template <detail::traversal_type TT>
 VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersectBLS(const Ray &ray, const BLS &bls)
@@ -202,5 +211,6 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
 {
   return intersectBLS<detail::AnyHit>(*(Ray *)&ray, bls);
 }
+#endif
 
 } // namespace visionaray::dco

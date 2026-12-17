@@ -151,7 +151,9 @@ void TransferFunction1D::finalize()
   m_BVH.update(&vvol, 1, 0); // no spatial splits for volumes/aabbs
 
   vBLS.type = dco::BLS::Volume;
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_OWL)
+  vBLS.asOwl = m_BVH.deviceOwlAccel();
+#elif defined(WITH_CUDA) || defined(WITH_HIP)
   vBLS.asVolume = m_BVH.deviceCWBVH();
 #else
   vBLS.asVolume = m_BVH.deviceBVH4();

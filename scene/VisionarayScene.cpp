@@ -116,7 +116,7 @@ void VisionarayScene::attachInstance(dco::Instance inst, unsigned userID)
   m_instances.set(instID, inst.instID, ~0u);
   m_objIds.set(instID, userID, ~0u); // TODO: separate inst/geom
 
-  if (inst.theBVH.num_nodes() == 0)
+  if (!dco::hasGroupBounds(inst))
     return;
 
   m_worldBLSs.alloc(inst);
@@ -194,11 +194,19 @@ void VisionarayScene::attachLight(dco::Light light, unsigned userID)
   m_lights.set(objID, light.lightID, ~0u);
 }
 
+#ifdef WITH_OWL
+dco::OwlBLASRef VisionarayScene::refBVH()
+{
+  assert(type == Group);
+  return m_TLS.deviceOwlAccel();
+}
+#else
 bvh_ref_t<dco::BLS> VisionarayScene::refBVH()
 {
   assert(type == Group);
   return m_TLS.deviceBVH2();
 }
+#endif
 
 void VisionarayScene::copyToDevice()
 {

@@ -17,51 +17,113 @@
 // ours
 #include "dco/common.h"
 
+// OWL accels of DeviceBVH<P>::deviceOwlAccel(), by level:
+//
+// - geometry (P is a primitive):  OwlGeomRef, the data of one OWLGeom
+// - group    (P is BLS):          OwlBLASRef, the group's BLASes, one per
+//                                 kind of geometry (OptiX BLASes hold
+//                                 either triangles or user geometries)
+// - world    (P is Instance):     OwlTLASRef, the world's TLASes, one for
+//                                 surfaces and one for volumes, so surface
+//                                 and volume rays never meet the other's
+//                                 geometry
+//
+// Each BLS becomes one OWLGeom in a BLAS of its group, each instance
+// one TLAS entry per BLAS of its group.
+
 namespace visionaray::dco {
 
-// OWL accel over primitives of type P (see DeviceBVH<P>::deviceOwlAccel()),
-// as device-copyable ref; intersect() traverses it with optixTrace()
-template <typename P>
-struct OwlAccelRef
-{
-  OptixTraversableHandle handle{0};
-  unsigned numPrims{0};
+// Geometry level //
 
-  VSNRAY_FUNC unsigned num_primitives() const
-  { return numPrims; }
+struct OwlGeomRef
+{
+  // the primitives, P[numPrims] (device memory)
+  const void *prims{nullptr};
+  unsigned numPrims{0};
+  // triangles: vertices (float3[3*numPrims]) and indices (int3[numPrims])
+  OWLBuffer vertices{nullptr};
+  OWLBuffer indices{nullptr};
+  aabb bounds;
 };
 
-// Geometry data (SBT record) of the user geometry over primitives P
+// SBT data of the OWLGeoms; geom_id in hit records is the BLS's localID
+struct OwlTrianglesGeomData
+{
+  const basic_triangle<3,float> *prims;
+  unsigned localID;
+};
+
 template <typename P>
-struct OwlAccelGeomData
+struct OwlUserGeomData
 {
   const P *prims;
+  unsigned localID;
+  unsigned rayMask; // Ray::IntersectionMask bits the geometry is hit by
 };
 
-// Per-ray data of traces into OWL accels: the ray (incl. its
-// intersection mask and prd) and the closest hit found so far
+// Group level //
+
+struct OwlBLASRef
+{
+  enum Kind { Triangles, Surfaces, Volumes, NumKinds, };
+  // per kind, nullptr if the group has no such geometry
+  OWLGroup blas[NumKinds]{};
+  unsigned numBLSs{0};
+  aabb bounds;
+
+  VSNRAY_FUNC unsigned num_primitives() const
+  { return numBLSs; }
+};
+
+// World level //
+
+struct OwlTraversable
+{
+  OptixTraversableHandle handle{};
+  bool valid{false}; // (handles aren't integers everywhere)
+};
+
+struct OwlTLASRef
+{
+  OwlTraversable surfaces;
+  OwlTraversable volumes;
+  unsigned numInstances{0};
+
+  VSNRAY_FUNC unsigned num_primitives() const
+  { return numInstances; }
+};
+
+// Tracing //
+
+// Per-ray data: the ray (incl. its intersection mask and prd) and the
+// closest hit found so far
 struct OwlAccelPRD
 {
   Ray ray;
-  bool shadow;
   hit_record<Ray, primitive<unsigned>> hr;
 };
 
-// Closest hit, as with Visionaray BVHs; shadow rays are passed on to
-// the primitives' intersect() as ShadowRays. Only device programs trace
-// (VSNRAY_OWL_DEVICE_CODE); host code compiles this, but never calls it
-template <typename RayType, typename P>
+// Closest hit for rays, any hit for shadow rays, as with Visionaray BVHs.
+// Only device programs trace (VSNRAY_OWL_DEVICE_CODE); host code compiles
+// this, but never calls it
+template <typename RayType>
 VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersect(
-    const RayType &ray, const OwlAccelRef<P> &accel)
+    const RayType &ray, const OwlTraversable &accel)
 {
   OwlAccelPRD prd;
   prd.ray = ray;
-  prd.shadow = std::is_same<RayType, ShadowRay>::value;
   prd.hr.hit = false;
   prd.hr.t = FLT_MAX;
 
 #ifdef VSNRAY_OWL_DEVICE_CODE
+  if (!accel.valid)
+    return prd.hr;
+
+  unsigned flags = OPTIX_RAY_FLAG_DISABLE_ANYHIT;
+  if (std::is_same<RayType, ShadowRay>::value)
+    flags |= OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT;
+
   uint32_t p0, p1;
   owl::packPointer(&prd, p0, p1);
   optixTrace(accel.handle,
@@ -71,7 +133,7 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
              ray.tmax,
              ray.time,
              OptixVisibilityMask(255),
-             OPTIX_RAY_FLAG_DISABLE_ANYHIT,
+             flags,
              /*SBToffset:*/0,
              /*SBTstride:*/1,
              /*missSBTIndex:*/0,
