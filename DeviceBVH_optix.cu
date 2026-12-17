@@ -23,11 +23,25 @@
 
 namespace visionaray::dco {
 
-// The ray in object space (that of the instance's group)
+// The ray in object space (that of the instance's group); intersect
+// programs only
 __device__ inline Ray objectRay(const Ray &worldRay)
 {
   const auto ori = optixGetObjectRayOrigin();
   const auto dir = optixGetObjectRayDirection();
+  Ray ray = worldRay;
+  ray.ori = vec3(ori.x, ori.y, ori.z);
+  ray.dir = vec3(dir.x, dir.y, dir.z);
+  ray.tmin = optixGetRayTmin();
+  ray.tmax = optixGetRayTmax(); // the closest hit so far
+  return ray;
+}
+
+// The same in closest hit programs, where OptiX has no object space ray
+__device__ inline Ray objectRayClosestHit(const Ray &worldRay)
+{
+  const auto ori = optixTransformPointFromWorldToObjectSpace(optixGetWorldRayOrigin());
+  const auto dir = optixTransformVectorFromWorldToObjectSpace(optixGetWorldRayDirection());
   Ray ray = worldRay;
   ray.ori = vec3(ori.x, ori.y, ori.z);
   ray.dir = vec3(dir.x, dir.y, dir.z);
@@ -58,12 +72,15 @@ __device__ inline void userGeomIntersect()
   const Ray ray = objectRay(prd.ray);
   auto hr = intersect(ray, gd.prims[optixGetPrimitiveIndex()]);
 
-  // accepted only if closer than the closest hit so far
-  if (hr.hit && optixReportIntersection(hr.t, 0)) {
+  // Without any hit programs, OptiX accepts exactly the hits within
+  // [tmin, tmax]. Store the hit before reporting it: with
+  // OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT, an accepted report doesn't return
+  if (hr.hit && hr.t >= ray.tmin && hr.t <= ray.tmax) {
     hr.geom_id = gd.localID;
     hr.inst_id = optixGetInstanceId();
     hr.isect_pos = ray.ori + hr.t * ray.dir;
     prd.hr = hr;
+    optixReportIntersection(hr.t, 0);
   }
 }
 
@@ -79,7 +96,7 @@ OPTIX_CLOSEST_HIT_PROGRAM(TrianglesClosestHit)()
   const auto &gd = owl::getProgramData<OwlTrianglesGeomData>();
   OwlAccelPRD &prd = owl::getPRD<OwlAccelPRD>();
 
-  const Ray ray = objectRay(prd.ray);
+  const Ray ray = objectRayClosestHit(prd.ray);
   const auto uv = optixGetTriangleBarycentrics();
 
   hit_record<Ray, primitive<unsigned>> hr;

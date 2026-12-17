@@ -28,9 +28,13 @@ function(vsnray_owl_embed_programs)
   if (NOT OWL_IS_FAKE)
     embed_ptx(
       OUTPUT_TARGET ${ARG_OUTPUT_TARGET}
+      PTX_TARGET ${ARG_OUTPUT_TARGET}_ptx
       PTX_LINK_LIBRARIES ${ARG_LINK_LIBRARIES}
       SOURCES ${ARG_SOURCES}
     )
+    # as the CUDA device's sources (whose code the programs use)
+    target_compile_options(${ARG_OUTPUT_TARGET}_ptx PRIVATE
+      $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda --expt-relaxed-constexpr>)
   else()
     set(embeddedFiles)
     set(deviceTargets)
