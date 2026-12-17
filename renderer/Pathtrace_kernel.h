@@ -503,6 +503,8 @@ inline void renderPixelPathtrace(int x, int y,
   Ray ray;
 #ifdef _MSC_VER
   uint64_t clock_begin = clock();
+#elif defined(VSNRAY_OWL_DEVICE_CODE)
+  uint64_t clock_begin = ::clock64(); // the device's (CUDA's)
 #else
   uint64_t clock_begin = clock64();
 #endif
@@ -619,6 +621,8 @@ inline void renderPixelPathtrace(int x, int y,
 
 #ifdef _MSC_VER
   uint64_t clock_end = clock();
+#elif defined(VSNRAY_OWL_DEVICE_CODE)
+  uint64_t clock_end = ::clock64(); // the device's (CUDA's)
 #else
   uint64_t clock_end = clock64();
 #endif
