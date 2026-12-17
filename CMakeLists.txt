@@ -385,10 +385,15 @@ if (owl)
     ${CMAKE_CURRENT_BINARY_DIR}
   )
 
+  set(OWL_PROGRAMS_LINK_LIBRARIES
+    ${PROJECT_NAME}_owl_config visionaray::visionaray anari::helium)
+  if (nanovdb)
+    list(APPEND OWL_PROGRAMS_LINK_LIBRARIES vsnray_nanovdb)
+  endif()
   vsnray_owl_embed_programs(
     OUTPUT_TARGET ${PROJECT_NAME}_owl_programs
     SOURCES DeviceBVH_optix.cu renderer/Pathtrace_optix.cu renderer/Raycast_optix.cu
-    LINK_LIBRARIES ${PROJECT_NAME}_owl_config visionaray::visionaray anari::helium
+    LINK_LIBRARIES ${OWL_PROGRAMS_LINK_LIBRARIES}
   )
 
   target_compile_definitions(${PROJECT_NAME}_owl PRIVATE
