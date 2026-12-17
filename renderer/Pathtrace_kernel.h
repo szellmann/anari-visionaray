@@ -349,6 +349,7 @@ inline void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned wo
         bsdfSample.f = hitRec.asVolume.albedo * float3(1.f);//over 4 PI (cancels)
         bsdfSample.pdf = 1.f;//over 4 PI (cancels)
         bsdfSample.cosT = 1.f;
+        bsdfSample.isSpecular = false;
       } else {
         bsdfSample = sampleMaterial(mat,
                                     onDevice,

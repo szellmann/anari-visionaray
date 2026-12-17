@@ -1563,6 +1563,7 @@ inline BSDFSample sampleMaterial(const dco::Material &mat,
                                  Random &rnd)
 {
   BSDFSample result;
+  result.isSpecular = false;
   if (mat.type == dco::Material::Matte) {
     auto w = faceforward(Ns, viewDir, Ng);
     auto v = fabsf(w.x) > fabsf(w.y) ? normalize(vec3(-w.z,0.f,w.x))
