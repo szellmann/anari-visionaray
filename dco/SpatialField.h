@@ -490,6 +490,10 @@ inline bool sampleField(const SpatialField &sf, vec3 P, float &value, int &primI
     primID = 0;
     return true;
   } else if (sf.type == SpatialField::Unstructured) {
+#ifdef WITH_OWL
+    // (cell BVHs not supported with OWL yet)
+    return false;
+#else
     Ray ray;
     ray.ori = P;
     ray.dir = float3(1.f);
@@ -535,7 +539,12 @@ inline bool sampleField(const SpatialField &sf, vec3 P, float &value, int &primI
     }
 
     return false;
+#endif
   } else if (sf.type == SpatialField::BlockStructured) {
+#ifdef WITH_OWL
+    // (cell BVHs not supported with OWL yet)
+    return false;
+#else
     Ray ray;
     ray.ori = P;
     ray.dir = float3(1.f);
@@ -562,6 +571,7 @@ inline bool sampleField(const SpatialField &sf, vec3 P, float &value, int &primI
     value = basisPRD[0]/basisPRD[1];
     primID = hr.prim_id;
     return true;
+#endif
   }
 #ifdef WITH_NANOVDB
   else if (sf.type == SpatialField::NanoVDB) {

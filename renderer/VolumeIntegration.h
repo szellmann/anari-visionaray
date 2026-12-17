@@ -435,6 +435,12 @@ inline float rayMarchGaussianSplats(ScreenSample &ss,
   float transmittance = 1.f;
   float t = FLT_MAX;
 
+#ifdef WITH_OWL
+  // (splat BVHs not supported with OWL yet)
+  alpha = 0.f;
+  return t;
+#endif
+
   for (;;)  {
     GaussianSplatIntersector isect;
 #if defined(WITH_CUDA) || defined(WITH_HIP)

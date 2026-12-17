@@ -346,7 +346,10 @@ inline hit_record<Ray, primitive<unsigned>> intersect(Ray ray, const Volume &vol
   // Intersect as Gaussian Splat //
 
   if (vol.type == Volume::GaussianSplat) {
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_OWL)
+    // (splat BVHs not supported with OWL yet)
+    return hr;
+#elif defined(WITH_CUDA) || defined(WITH_HIP)
     default_intersector isect;
     auto hr = intersect_ray1_cwbvh<detail::ClosestHit>(ray,
                                                        vol.asGaussianSplat.splatBVH,
