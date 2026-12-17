@@ -194,9 +194,12 @@ VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersect(
     const Ray &r, const Cone &cone)
 {
-  // From https://iquilezles.org/articles/intersectors/
+  // From https://iquilezles.org/articles/intersectors/, but with the
+  // closest of the caps' and the body's hits in [tmin,tmax] (traversal
+  // leaves the ray interval to the primitives)
   hit_record<Ray, primitive<unsigned>> result;
   result.hit = false;
+  result.t = r.tmax;
 
   const vec3f &ro = r.ori;
   const vec3f &rd = r.dir;
@@ -219,46 +222,47 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
 
   auto dot2 = [](const vec3f v) { return dot(v,v); };
 
-  // Caps:
-  if (m1 < 0.f) {
-    if (dot2(oa*m2-rd*m1) < ra*ra*m2*m2) {
-      result.t = -m1 / m2;
-      result.u = 0.f;
-      result.hit = true;
-      result.isect_pos = r.ori + result.t * r.dir;
-      result.prim_id = cone.prim_id;
-      result.geom_id = cone.geom_id;
-      return result;
-    }
-  } else if (m9 > 0.f) {
-    const float t = -m9/m2;
-    if (dot2(ob+rd*t) < rb*rb) {
+  // u: 0 (cap at v1), 1 (cap at v2), or the body's normalized cone
+  // parameter; v: the body's unnormalized one (see getNormals())
+  auto accept = [&](float t, float u, float v) {
+    if (t >= r.tmin && t <= result.t) {
       result.t = t;
-      result.u = 1.f;
+      result.u = u;
+      result.v = v;
       result.hit = true;
-      result.isect_pos = r.ori + result.t * r.dir;
-      result.prim_id = cone.prim_id;
-      result.geom_id = cone.geom_id;
-      return result;
     }
+  };
+
+  // Caps:
+  if (m2 != 0.f) {
+    const float ta = -m1 / m2;
+    if (dot2(oa + rd*ta) < ra*ra)
+      accept(ta, 0.f, 0.f);
+    const float tb = -m9 / m2;
+    if (dot2(ob + rd*tb) < rb*rb)
+      accept(tb, 1.f, m0);
   }
 
-  // Body
+  // Body:
   const float rr = ra - rb;
   const float hy = m0 + rr*rr;
   const float k2 = m0*m0 - m2*m2*hy;
   const float k1 = m0*m0*m3 - m1*m2*hy + m0*ra*(rr*m2*1.f);
   const float k0 = m0*m0*m5 - m1*m1*hy + m0*ra*(rr*m1*2.f - m0*ra);
   const float h = k1*k1 - k2*k0;
-  if (h < 0.f) return result;
-  const float t = (-k1-sqrtf(h))/k2;
-  const float y = m1 + t*m2;
+  if (h >= 0.f && k2 != 0.f) {
+    const float sh = sqrtf(h);
+    const float t1 = (-k1-sh)/k2;
+    const float t2 = (-k1+sh)/k2;
+    const float y1 = m1 + t1*m2;
+    const float y2 = m1 + t2*m2;
+    if (y1 > 0.f && y1 < m0)
+      accept(t1, y1/m0, y1);
+    if (y2 > 0.f && y2 < m0)
+      accept(t2, y2/m0, y2);
+  }
 
-  if (y > 0.f && y<m0) {
-    result.t = t;
-    result.u = y/m0;
-    result.v = y;
-    result.hit = true;
+  if (result.hit) {
     result.isect_pos = r.ori + result.t * r.dir;
     result.prim_id = cone.prim_id;
     result.geom_id = cone.geom_id;
