@@ -60,6 +60,7 @@ struct RendererState
 #endif
   RenderMode renderMode{RenderMode::Default};
   int maxBounce{7};
+  float fireflyClampThreshold{0.f};
   float4 *clipPlanes{nullptr};
   unsigned numClipPlanes{0};
   int sampleLimit{1024};

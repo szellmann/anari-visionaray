@@ -571,9 +571,19 @@ inline void renderPixelPathtrace(int x, int y,
           float3 direct = (shadeState.shadedColor * shadeState.visibility.light);
           float3 ambient= (shadeState.baseColor * rendererState.ambientColor
                   * rendererState.ambientRadiance * shadeState.visibility.ao);
-          intensity += throughput * shadeState.misWeightNEE * direct;
-          intensity += throughput * shadeState.misWeightBSDF * shadeState.emission;
-          intensity += throughput * ambient;
+          if (rendererState.fireflyClampThreshold > 0.f) {
+            // largest luminance of one contribution to the path
+            float3 contribution = throughput * (shadeState.misWeightNEE * direct
+                + shadeState.misWeightBSDF * shadeState.emission + ambient);
+            const float lum = rgb_to_luminance(contribution);
+            if (lum > rendererState.fireflyClampThreshold)
+              contribution *= rendererState.fireflyClampThreshold / lum;
+            intensity += contribution;
+          } else {
+            intensity += throughput * shadeState.misWeightNEE * direct;
+            intensity += throughput * shadeState.misWeightBSDF * shadeState.emission;
+            intensity += throughput * ambient;
+          }
           throughput *= shadeState.bsdfSample.f
               * shadeState.bsdfSample.cosT * safe_rcp(shadeState.bsdfSample.pdf);
           bounceID++;

@@ -16,6 +16,7 @@ struct Pathtrace : public Renderer
   void finalize() override;
  private:
   int m_maxBounce{7};
+  float m_fireflyClampThreshold{0.f};
   float m_occlusionDistance{1e20f};
   int m_ambientSamples{1};
   int m_pixelSamples{1};

@@ -17,6 +17,7 @@ void Pathtrace::commitParameters()
 {
   Renderer::commitParameters();
   m_maxBounce = clamp(getParam<int>("maxBounce", 7), 0, 256);
+  m_fireflyClampThreshold = getParam<float>("fireflyClampThreshold", 0.f);
   m_occlusionDistance = getParam<float>("ambientOcclusionDistance", 1e20f);
   m_ambientSamples = clamp(getParam<int>("ambientSamples", 1), 0, 256);
   m_pixelSamples = clamp(getParam<int>("pixelSamples", 1), 1, 256);
@@ -34,6 +35,7 @@ void Pathtrace::finalize()
     ambientSamples = 0;
 
   vrend.rendererState.maxBounce = m_maxBounce;
+  vrend.rendererState.fireflyClampThreshold = m_fireflyClampThreshold;
   vrend.rendererState.occlusionDistance = m_occlusionDistance;
   vrend.rendererState.ambientSamples = ambientSamples;
   vrend.rendererState.pixelSamples = m_pixelSamples;

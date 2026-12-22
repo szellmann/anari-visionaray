@@ -79,6 +79,17 @@
          "description": "total maximum number of light bounces; 0 gives direct lighting only"
         },
         {
+         "name": "fireflyClampThreshold",
+         "types": [
+          "ANARI_FLOAT32"
+         ],
+         "tags": [],
+         "default": [
+          0.0
+         ],
+         "description": "largest luminance of one contribution to a path; 0 or less doesn't clamp"
+        },
+        {
           "name": "mode",
           "types": [
             "ANARI_STRING"
