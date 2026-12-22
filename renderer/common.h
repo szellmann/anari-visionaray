@@ -1211,7 +1211,9 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
     const float fSheen = rgb_to_luminance(sheenColor);
     const float sheenEnergy = baseEnergy * (1.f-fSheen);
 
-    const float fSpec = rgb_to_luminance(F);
+    // the lobe probabilities samplePhysicallyBasedMaterial() picks lobes
+    // with; they must not depend on the light direction
+    const float fSpec = rgb_to_luminance(F_Schlick(fmaxf(EPS,dot(Ns,viewDir)), f0));
     const float remainingEnergy = sheenEnergy * (1.f-fSpec);
 
     float wDiff  = rgb_to_luminance(diffuseColor) * remainingEnergy * (1.f-transmission);
