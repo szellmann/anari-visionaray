@@ -586,7 +586,7 @@ inline void renderPixelPathtrace(int x, int y,
         }
 
         // Russian roulette
-        if (bounceID > 1) {
+        if (bounceID > 1 && rayType == Radiance) {
           float prob = tpmax;
           if (rng.next() > prob)
             break;
