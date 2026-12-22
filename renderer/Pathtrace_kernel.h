@@ -321,7 +321,6 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       vec3 lightDir = normalize(lightSample.dir);
       const float NdotL = length(sn) > 1e-4f ? fmaxf(0.f,dot(sn,lightDir)) : 1.f;
 
-      bool prevBSDFSAmpleWasSpecular = bsdfSample.isSpecular;
       float bsdfPDF = 0.f;
 
       const float lightPDF = lightSample.pdf * lWeight;
@@ -368,10 +367,12 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       }
 
       misWeightNEE = 0.f;
-      if (dco::validHandle(lightID) && !prevBSDFSAmpleWasSpecular && lightPDF > 0.f) {
+      if (dco::validHandle(lightID) && lightPDF > 0.f) {
         const dco::Light &light = getLight(world.allLights, lightID, onDevice);
         if (light.isAreaLight()) {
-          misWeightNEE = power_heuristic(lightPDF,bsdfPDF/world.numLights);
+          // lightPDF already includes picking the light; the BSDF sample
+          // that would hit it doesn't pick lights
+          misWeightNEE = power_heuristic(lightPDF,bsdfPDF);
         }
         else {
           // sampled a delta light source:
