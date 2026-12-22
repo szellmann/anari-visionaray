@@ -791,7 +791,7 @@ inline mat4 getTransform(const dco::Instance &inst, const Ray &ray)
   } else if (inst.type == dco::Instance::MotionTransform) {
     float rayTime = clamp(ray.time, inst.time.min, inst.time.max);
 
-    float time01 = rayTime - inst.time.min / (inst.time.max - inst.time.min);
+    float time01 = (rayTime - inst.time.min) / (inst.time.max - inst.time.min);
 
     unsigned ID1 = unsigned(float(inst.len-1) * time01);
     unsigned ID2 = min((unsigned)inst.len-1, ID1+1);
@@ -813,7 +813,7 @@ inline mat3 getNormalTransform(const dco::Instance &inst, const Ray &ray)
 
     float rayTime = clamp(ray.time, inst.time.min, inst.time.max);
 
-    float time01 = rayTime - inst.time.min / (inst.time.max - inst.time.min);
+    float time01 = (rayTime - inst.time.min) / (inst.time.max - inst.time.min);
 
     unsigned ID1 = unsigned(float(inst.len-1) * time01);
     unsigned ID2 = min((unsigned)inst.len-1, ID1+1);

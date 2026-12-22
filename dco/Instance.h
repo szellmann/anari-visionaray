@@ -124,7 +124,7 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
   } else if (inst.type == Instance::MotionTransform) {
     float rayTime = clamp(ray.time, inst.time.min, inst.time.max);
 
-    float time01 = rayTime - inst.time.min / (inst.time.max - inst.time.min);
+    float time01 = (rayTime - inst.time.min) / (inst.time.max - inst.time.min);
 
     unsigned ID1 = unsigned(float(inst.len-1) * time01);
     unsigned ID2 = min(inst.len-1, ID1+1);
