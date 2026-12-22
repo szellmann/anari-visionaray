@@ -211,6 +211,18 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
 {
   return intersectBLS<detail::AnyHit>(*(Ray *)&ray, bls);
 }
+
+// Shadow rays stop at the first hit on the BVHs above the BLSs, too (the
+// TLS and the group BVHs); the default traversal searches for the closest
+template <typename BVH,
+          typename = std::enable_if_t<is_any_bvh<BVH>::value>>
+VSNRAY_FUNC
+inline hit_record<Ray, primitive<unsigned>> intersect(
+    const ShadowRay &ray, const BVH &bvh)
+{
+  default_intersector isect;
+  return visionaray::intersect<detail::AnyHit>(ray, bvh, isect);
+}
 #endif
 
 } // namespace visionaray::dco
