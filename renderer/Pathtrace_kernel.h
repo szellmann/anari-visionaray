@@ -3,6 +3,8 @@
 
 #pragma once
 
+#define RESERVOIR_SAMPLING
+
 #include "renderer/common.h"
 
 namespace visionaray {
@@ -166,6 +168,12 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
 
       // Multiply by MIS weight:
       if (bounceID > 0) {
+#ifdef RESERVOIR_SAMPLING
+        // The resampled light sample already includes BSDF sampling as a
+        // strategy, so the bounce only counts where light sampling can't
+        // go, i.e., after a specular bounce.
+        misWeightBSDF = bsdfSample.isSpecular ? 1.f : 0.f;
+#else
         float lightPDF = 0.f;
         if (light.type == dco::Light::Quad) {
           lightPDF = light.asQuad.pdf(ray,hitPos);
@@ -176,6 +184,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
         }
 
         misWeightBSDF = power_heuristic(bsdfSample.pdf,lightPDF/world.numLights);
+#endif
       }
 
       next.rayType = Miss;
@@ -286,7 +295,13 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
         float areaPDF = A_prim > 0.f ? 1.f / (geom.primitives.len * A_prim) : 0.f;
         //float lightPDF = LdotNl > 1e-12f ? areaPDF * (ld * ld) / LdotNl : 0.f;
         float lightPDF = areaPDF * (ld * ld) / LdotNl;
+#ifdef RESERVOIR_SAMPLING
+        // light candidates cover geometry lights (see the light hit above)
+        (void)lightPDF;
+        misWeightBSDF = bsdfSample.isSpecular ? 1.f : 0.f;
+#else
         misWeightBSDF = power_heuristic(bsdfSample.pdf,lightPDF/world.numLights);
+#endif
       }
     }
 
@@ -308,6 +323,162 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       result.motionVec = float4(prevWP.xy() - currWP.xy(), 0.f, 1.f);
     }
 
+    const auto &mat = onDevice.materials[group.materials[hitRec.objID]];
+
+#ifdef RESERVOIR_SAMPLING
+    // Resampled importance sampling over candidates from light sampling and
+    // from BSDF sampling, weighted with the balance heuristic over both
+    // strategies (generalized RIS); the target function is the unshadowed
+    // contribution.
+    constexpr unsigned numLightCandidates = 4;
+    constexpr unsigned numBSDFCandidates = 1;
+
+    auto cosTheta = [&](const float3 &lightDir) {
+      return length(sn) > 1e-4f ? fmaxf(0.f,dot(sn,lightDir)) : 1.f;
+    };
+
+    // light pdf of a direction that hits the light, as in the light hit above
+    auto lightPDFOfHit = [&](const dco::Light &light, const Ray &r, const float3 &pos) {
+      if (light.type == dco::Light::Quad)
+        return light.asQuad.pdf(r,pos);
+      else if (light.type == dco::Light::HDRI)
+        return light.asHDRI.pdf(r,pos);
+      else if (light.type == dco::Light::Point)
+        return light.asPoint.pdf(r,pos);
+      return 0.f;
+    };
+
+    // lights intersectLights() finds, i.e., those BSDF samples can hit
+    auto canBeHit = [&](const dco::Light &light) {
+      return light.type == dco::Light::Quad || light.type == dco::Light::HDRI
+          || (light.type == dco::Light::Point && light.asPoint.radius >= FLT_MIN);
+    };
+
+    const bool sampleBSDF = hitRec.type == HitRec::Surface
+        && mat.type != dco::Material::Unknown;
+
+    struct Reservoir {
+      unsigned lightID;
+      LightSample lightSample;
+      float target; // of the selected sample
+      float3 bsdf;
+      float bsdfPdf;
+      float wSum, lWeight;
+    } reservoir;
+
+    reservoir.lightID = ~0u;
+    reservoir.lightSample = {};
+    reservoir.lightSample.pdf = -1.f; // no light: no shadow ray
+    reservoir.target = 0.f;
+    reservoir.bsdf = float3(0.f);
+    reservoir.bsdfPdf = 0.f;
+    reservoir.wSum = 0.f;
+    reservoir.lWeight = 0.f;
+
+    auto update = [&](unsigned lightID, const LightSample &candidate, float target,
+                      const float3 &bsdf, float bsdfPdf, float w) {
+      reservoir.wSum += w;
+      if (ss.random() * reservoir.wSum < w) {
+        reservoir.lightID = lightID;
+        reservoir.lightSample = candidate;
+        reservoir.target = target;
+        reservoir.bsdf = bsdf;
+        reservoir.bsdfPdf = bsdfPdf;
+      }
+    };
+
+    const float pLight = world.numLights > 0 ? 1.f/world.numLights : 0.f;
+
+    for (unsigned i=0; i<numLightCandidates && world.numLights > 0; ++i) {
+      unsigned lightID = uniformSampleOneLight(ss.random, world.numLights);
+      const dco::LightRef &lightRef = world.allLights[lightID];
+      const dco::Light &light = getLight(world.allLights, lightID, onDevice);
+
+      LightSample candidate = sampleLight(onDevice, lightRef, hitPos, ss.random);
+
+      vec3 lightDir = normalize(candidate.dir);
+      float bsdfPdf = 0.f;
+      float3 bsdf = evalMaterial(mat,
+                                 onDevice,
+                                 attribs,
+                                 hitRec.localHitPos,
+                                 hitRec.primID,
+                                 gn, sn,
+                                 gn_unflipped,
+                                 tng, btng,
+                                 viewDir,
+                                 lightDir,
+                                 &bsdfPdf);
+      float target = rgb_to_luminance(candidate.Le * bsdf * cosTheta(lightDir));
+
+      // BSDF samples can't produce directions to lights they can't hit
+      float pBSDF = sampleBSDF && canBeHit(light) ? bsdfPdf : 0.f;
+      float denom = numLightCandidates * pLight * candidate.pdf
+          + numBSDFCandidates * pBSDF;
+
+      if (target > 0.f && denom > 0.f)
+        update(lightID, candidate, target, bsdf, bsdfPdf, target/denom);
+    }
+
+    for (unsigned i=0; i<numBSDFCandidates && sampleBSDF && world.numLights > 0; ++i) {
+      BSDFSample bs = sampleMaterial(mat,
+                                     onDevice,
+                                     attribs,
+                                     hitRec.localHitPos,
+                                     hitRec.primID,
+                                     gn, sn,
+                                     gn_unflipped,
+                                     tng, btng,
+                                     viewDir, ss.random);
+      if (!(bs.pdf > 0.f) || length(bs.dir) == 0.f)
+        continue;
+
+      Ray r = ray;
+      r.ori = hitPos;
+      r.dir = normalize(bs.dir);
+      r.tmin = 0.f;
+      r.tmax = FLT_MAX;
+      HitRecLight hrl = intersectLights(r, worldID, onDevice, 1);
+      if (!hrl.hit)
+        continue;
+
+      const dco::Light &light = getLight(world.allLights, hrl.lightID, onDevice);
+      const bool infinite = hrl.t == FLT_MAX;
+      const float3 lightPos = infinite ? hitPos + r.dir : hitPos + hrl.t * r.dir;
+
+      LightSample candidate;
+      candidate.Le = light.radiance(lightPos, r.dir);
+      candidate.dir = infinite ? r.dir : lightPos - hitPos;
+      candidate.dist = infinite ? FLT_MAX : hrl.t;
+      if (light.type == dco::Light::Quad) {
+        struct { float3 isect_pos; } hr;
+        hr.isect_pos = lightPos;
+        candidate.Nl = get_normal(hr, light.asQuad.geometry());
+      } else if (light.type == dco::Light::Point) {
+        candidate.Nl = normalize(lightPos - light.asPoint.position);
+      } else {
+        candidate.Nl = -r.dir;
+      }
+      candidate.pdf = lightPDFOfHit(light, r, lightPos);
+
+      float target = rgb_to_luminance(candidate.Le * bs.f * cosTheta(r.dir));
+      float denom = numLightCandidates * pLight * candidate.pdf
+          + numBSDFCandidates * bs.pdf;
+
+      if (target > 0.f && denom > 0.f)
+        update(hrl.lightID, candidate, target, bs.f, bs.pdf, target/denom);
+    }
+
+    // unbiased contribution weight; the balance heuristic already
+    // accounts for the number of candidates
+    if (reservoir.target > 0.f)
+      reservoir.lWeight = reservoir.wSum / reservoir.target;
+
+    lightSample = reservoir.lightSample;
+    ln = lightSample.Nl;
+    unsigned lightID = reservoir.lightID;
+    float lWeight = reservoir.lWeight;
+#else
     unsigned lightID
         = world.numLights > 0 ? uniformSampleOneLight(ss.random, world.numLights) : ~0u;
     float lWeight = 1.f/world.numLights;
@@ -317,6 +488,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       lightSample = sampleLight(onDevice, lightRef, hitPos, ss.random);
       ln = lightSample.Nl;
     }
+#endif
 
     if (rendererState.renderMode == RenderMode::Default) {
       vec3 lightDir = normalize(lightSample.dir);
@@ -331,8 +503,11 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       else
         shadedColor = float3(1,1,1);
 
-      const auto &mat = onDevice.materials[group.materials[hitRec.objID]];
       if (mat.type != dco::Material::Unknown) {
+#ifdef RESERVOIR_SAMPLING
+        lightSample.f = reservoir.bsdf;
+        bsdfPDF = reservoir.bsdfPdf;
+#else
         lightSample.f = evalMaterial(mat,
                                      onDevice,
                                      attribs,
@@ -344,9 +519,14 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
                                      viewDir,
                                      lightDir,
                                      &bsdfPDF);
+#endif
         shadedColor *= lightSample.f;
       }
+#ifdef RESERVOIR_SAMPLING
+      shadedColor *= lightSample.Le * NdotL * lWeight;
+#else
       shadedColor *= lightSample.Le * NdotL * safe_rcp(lightPDF);
+#endif
 
       if (hitRec.type == HitRec::Volume) {
         // isotropic phase function
@@ -367,6 +547,10 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
                                     viewDir, ss.random);
       }
 
+#ifdef RESERVOIR_SAMPLING
+      // (resampling weighted the strategies, see the light hit above)
+      misWeightNEE = dco::validHandle(lightID) ? 1.f : 0.f;
+#else
       misWeightNEE = 0.f;
       if (dco::validHandle(lightID) && lightPDF > 0.f) {
         const dco::Light &light = getLight(world.allLights, lightID, onDevice);
@@ -380,6 +564,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
           misWeightNEE = 1.f;
         }
       }
+#endif
     }
     else if (rendererState.renderMode == RenderMode::PrimitiveId)
       shadedColor = randomColor(result.primId).xyz();
