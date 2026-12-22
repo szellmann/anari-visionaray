@@ -41,11 +41,11 @@ void Image1D::finalize()
   vsampler.outTransform = m_outTransform;
   vsampler.outOffset = m_outOffset;
 #ifdef WITH_CUDA
-  vsampler.asImage1D = cuda_texture_ref<vector<4, unorm<8>>, 1>(vimage);
+  vsampler.asImage1D = cuda_texture_ref<vector<4, unorm<8>>, 1>(*vimage);
 #elif defined(WITH_HIP)
-  vsampler.asImage1D = hip_texture_ref<vector<4, unorm<8>>, 1>(vimage);
+  vsampler.asImage1D = hip_texture_ref<vector<4, unorm<8>>, 1>(*vimage);
 #else
-  vsampler.asImage1D = texture_ref<vector<4, unorm<8>>, 1>(vimage);
+  vsampler.asImage1D = texture_ref<vector<4, unorm<8>>, 1>(*vimage);
 #endif
 
   Sampler::dispatch();
@@ -53,28 +53,13 @@ void Image1D::finalize()
 
 void Image1D::updateImageData()
 {
-#if defined(WITH_CUDA) || defined(WITH_HIP)
-  texture<vector<4, unorm<8>>, 1> tex(m_image->size());
-#else
-  vimage = texture<vector<4, unorm<8>>, 1>(m_image->size());
-  auto &tex = vimage;
-#endif
-
-  if (!imageSamplerUpdateData(tex, m_image)) {
+  vimage = imageSamplerTexture<1>(m_image, m_linearFilter, {m_wrapMode});
+  if (!vimage) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "unsupported element type Image1D sampler: %s",
         anari::toString(m_image->elementType()));
-    return;
+    vimage = std::make_shared<ImageSamplerTexture<1>>();
   }
-
-  tex.set_filter_mode(m_linearFilter?Linear:Nearest);
-  tex.set_address_mode(m_wrapMode);
-
-#ifdef WITH_CUDA
-  vimage = cuda_texture<vector<4, unorm<8>>, 1>(tex);
-#elif defined(WITH_HIP)
-  vimage = hip_texture<vector<4, unorm<8>>, 1>(tex);
-#endif
 }
 
 } // namespace visionaray

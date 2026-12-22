@@ -43,11 +43,11 @@ void Image3D::finalize()
   vsampler.outTransform = m_outTransform;
   vsampler.outOffset = m_outOffset;
 #ifdef WITH_CUDA
-  vsampler.asImage3D = cuda_texture_ref<vector<4, unorm<8>>, 3>(vimage);
+  vsampler.asImage3D = cuda_texture_ref<vector<4, unorm<8>>, 3>(*vimage);
 #elif defined(WITH_HIP)
-  vsampler.asImage3D = hip_texture_ref<vector<4, unorm<8>>, 3>(vimage);
+  vsampler.asImage3D = hip_texture_ref<vector<4, unorm<8>>, 3>(*vimage);
 #else
-  vsampler.asImage3D = texture_ref<vector<4, unorm<8>>, 3>(vimage);
+  vsampler.asImage3D = texture_ref<vector<4, unorm<8>>, 3>(*vimage);
 #endif
 
   Sampler::dispatch();
@@ -55,32 +55,13 @@ void Image3D::finalize()
 
 void Image3D::updateImageData()
 {
-#if defined(WITH_CUDA) || defined(WITH_HIP)
-  texture<vector<4, unorm<8>>, 3> tex(
-      m_image->size().x, m_image->size().y, m_image->size().z);
-#else
-  vimage = texture<vector<4, unorm<8>>, 3>(
-      m_image->size().x, m_image->size().y, m_image->size().z);
-  auto &tex = vimage;
-#endif
-
-  if (!imageSamplerUpdateData(tex, m_image)) {
+  vimage = imageSamplerTexture<3>(m_image, m_linearFilter, {m_wrapMode1, m_wrapMode2, m_wrapMode3});
+  if (!vimage) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "unsupported element type Image3D sampler: %s",
         anari::toString(m_image->elementType()));
-    return;
+    vimage = std::make_shared<ImageSamplerTexture<3>>();
   }
-
-  tex.set_filter_mode(m_linearFilter?Linear:Nearest);
-  tex.set_address_mode(0, m_wrapMode1);
-  tex.set_address_mode(1, m_wrapMode2);
-  tex.set_address_mode(2, m_wrapMode3);
-
-#ifdef WITH_CUDA
-  vimage = cuda_texture<vector<4, unorm<8>>, 3>(tex);
-#elif defined(WITH_HIP)
-  vimage = hip_texture<vector<4, unorm<8>>, 3>(tex);
-#endif
 }
 
 } // namespace visionaray

@@ -42,11 +42,11 @@ void Image2D::finalize()
   vsampler.outTransform = m_outTransform;
   vsampler.outOffset = m_outOffset;
 #ifdef WITH_CUDA
-  vsampler.asImage2D = cuda_texture_ref<vector<4, unorm<8>>, 2>(vimage);
+  vsampler.asImage2D = cuda_texture_ref<vector<4, unorm<8>>, 2>(*vimage);
 #elif defined(WITH_HIP)
-  vsampler.asImage2D = hip_texture_ref<vector<4, unorm<8>>, 2>(vimage);
+  vsampler.asImage2D = hip_texture_ref<vector<4, unorm<8>>, 2>(*vimage);
 #else
-  vsampler.asImage2D = texture_ref<vector<4, unorm<8>>, 2>(vimage);
+  vsampler.asImage2D = texture_ref<vector<4, unorm<8>>, 2>(*vimage);
 #endif
 
   Sampler::dispatch();
@@ -54,29 +54,13 @@ void Image2D::finalize()
 
 void Image2D::updateImageData()
 {
-#if defined(WITH_CUDA) || defined(WITH_HIP)
-  texture<vector<4, unorm<8>>, 2> tex(m_image->size().x, m_image->size().y);
-#else
-  vimage = texture<vector<4, unorm<8>>, 2>(m_image->size().x, m_image->size().y);
-  auto &tex = vimage;
-#endif
-
-  if (!imageSamplerUpdateData(tex, m_image)) {
+  vimage = imageSamplerTexture<2>(m_image, m_linearFilter, {m_wrapMode1, m_wrapMode2});
+  if (!vimage) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "unsupported element type Image2D sampler: %s",
         anari::toString(m_image->elementType()));
-    return;
+    vimage = std::make_shared<ImageSamplerTexture<2>>();
   }
-
-  tex.set_filter_mode(m_linearFilter?Linear:Nearest);
-  tex.set_address_mode(0, m_wrapMode1);
-  tex.set_address_mode(1, m_wrapMode2);
-
-#ifdef WITH_CUDA
-  vimage = cuda_texture<vector<4, unorm<8>>, 2>(tex);
-#elif defined(WITH_HIP)
-  vimage = hip_texture<vector<4, unorm<8>>, 2>(tex);
-#endif
 }
 
 } // namespace visionaray

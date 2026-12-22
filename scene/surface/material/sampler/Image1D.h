@@ -3,8 +3,11 @@
 
 #pragma once
 
-#include "Sampler.h"
+// std
+#include <memory>
+// ours
 #include "array/Array1D.h"
+#include "common.h"
 
 namespace visionaray {
 
@@ -28,13 +31,8 @@ struct Image1D : public Sampler
   mat4 m_outTransform{mat4::identity()};
   float4 m_outOffset{0.f, 0.f, 0.f, 0.f};
 
-#ifdef WITH_CUDA
-  cuda_texture<vector<4, unorm<8>>, 1> vimage;
-#elif defined(WITH_HIP)
-  hip_texture<vector<4, unorm<8>>, 1> vimage;
-#else
-  texture<vector<4, unorm<8>>, 1> vimage;
-#endif
+  // Shared by the samplers with the same image, filter and wrap modes
+  std::shared_ptr<ImageSamplerTexture<1>> vimage;
 };
 
 } // namespace visionaray
