@@ -6,6 +6,21 @@
 
 namespace visionaray {
 
+#ifndef WITH_OWL
+// The BVH the TLS and the group BVHs use (dco::TopLevelBVH)
+template <typename P>
+static typename dco::TopLevelBVH<P>::bvh_ref topLevelBVH(DeviceBVH<P> &bvh)
+{
+#if defined(WITH_CUDA) || defined(WITH_HIP)
+  return bvh.deviceBVH2();
+#elif defined(WITH_AVX2)
+  return bvh.deviceBVH8();
+#else
+  return bvh.deviceBVH4();
+#endif
+}
+#endif
+
 VisionarayScene::VisionarayScene(
     VisionarayScene::Type type, VisionarayGlobalState *state)
   : type(type), m_state(state), m_TLS(state), m_worldTLS(state),
@@ -201,10 +216,10 @@ dco::OwlBLASRef VisionarayScene::refBVH()
   return m_TLS.deviceOwlAccel();
 }
 #else
-bvh_ref_t<dco::BLS> VisionarayScene::refBVH()
+dco::TopLevelBVH<dco::BLS>::bvh_ref VisionarayScene::refBVH()
 {
   assert(type == Group);
-  return m_TLS.deviceBVH2();
+  return topLevelBVH(m_TLS);
 }
 #endif
 
@@ -231,7 +246,7 @@ void VisionarayScene::dispatch()
 #ifdef WITH_OWL
     deviceState()->dcos.TLSs.update(m_worldID, m_worldTLS.deviceOwlAccel());
 #else
-    deviceState()->dcos.TLSs.update(m_worldID, m_worldTLS.deviceBVH2());
+    deviceState()->dcos.TLSs.update(m_worldID, topLevelBVH(m_worldTLS));
 #endif
 
     dco::World world = dco::createWorld(); // TODO: move TLS and EPS in here!

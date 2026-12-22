@@ -15,12 +15,8 @@ namespace visionaray::dco {
 
 #ifdef WITH_OWL
 typedef OwlTLASRef TLS;
-#elif defined(WITH_CUDA)
-typedef cuda_bvh<Instance>::bvh_ref TLS;
-#elif defined(WITH_HIP)
-typedef hip_bvh<Instance>::bvh_ref TLS;
 #else
-typedef bvh<Instance>::bvh_ref TLS;
+typedef TopLevelBVH<Instance>::bvh_ref TLS;
 #endif
 
 // The accels surface and volume rays traverse: with OWL, the world's

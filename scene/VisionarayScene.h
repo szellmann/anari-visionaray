@@ -62,7 +62,7 @@ struct VisionarayScene
 #ifdef WITH_OWL
   dco::OwlBLASRef refBVH();
 #else
-  bvh_ref_t<dco::BLS> refBVH();
+  dco::TopLevelBVH<dco::BLS>::bvh_ref refBVH();
 #endif
   void copyToDevice();
 

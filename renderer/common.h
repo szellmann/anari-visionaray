@@ -1766,7 +1766,11 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     Random &rng, unsigned worldID,
     bool shadow)
 {
-  auto hr = intersectSurfaces(ray, onDevice.TLSs[worldID], shadow);
+  // Shadow rays stop at the first hit they find, which need not be the
+  // closest. That's only correct for opaque hits: skipping a transparent one
+  // would skip the surfaces before it, too.
+  bool anyHit = shadow;
+  auto hr = intersectSurfaces(ray, onDevice.TLSs[worldID], anyHit);
   while (EvalOpacity) {
     if (!hr.hit) break;
 
@@ -1788,12 +1792,19 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     float opacity
         = getOpacity(mat, onDevice, attribs, hr.isect_pos, hr.prim_id);
 
+    if (anyHit && opacity < 1.f) {
+      // Transparent: trace again, now for the closest hit
+      anyHit = false;
+      hr = intersectSurfaces(ray, onDevice.TLSs[worldID], anyHit);
+      continue;
+    }
+
     float r = rng();
     if (r > opacity) {
       const float3 hitPos = ray.ori + hr.t * ray.dir;
       const float eps = epsilonFrom(hitPos, ray.dir, hr.t);
       ray.tmin = hr.t + eps;
-      hr = intersectSurfaces(ray, onDevice.TLSs[worldID], shadow);
+      hr = intersectSurfaces(ray, onDevice.TLSs[worldID], anyHit);
     } else {
       break;
     }

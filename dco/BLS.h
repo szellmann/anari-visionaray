@@ -223,6 +223,54 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
   default_intersector isect;
   return visionaray::intersect<detail::AnyHit>(ray, bvh, isect);
 }
+
+// BVHs above the BLSs (the TLS and the group BVHs) //
+
+#if defined(WITH_CUDA)
+template <typename P>
+using TopLevelBVH = cuda_bvh<P>;
+#elif defined(WITH_HIP)
+template <typename P>
+using TopLevelBVH = hip_bvh<P>;
+#elif defined(WITH_AVX2)
+template <typename P>
+using TopLevelBVH = bvh8<P>;
+#else
+template <typename P>
+using TopLevelBVH = bvh4<P>;
+#endif
+
+#if !defined(WITH_CUDA) && !defined(WITH_HIP)
+struct Instance;
+
+// Intersects the primitives (instances, BLSs) with the ray type the
+// traversal started with, so shadow rays stay shadow rays
+template <typename RayType>
+struct TopLevelBVHIntersector
+{
+  template <typename P>
+  VSNRAY_FUNC hit_record<Ray, primitive<unsigned>> operator()(
+      const Ray &ray, const P &prim)
+  {
+    return intersect(*(const RayType *)&ray, prim);
+  }
+};
+
+// Closest hit for rays, any hit for shadow rays, as on the BLSs
+template <typename RayType, typename P,
+          typename = std::enable_if_t<std::is_same<P, Instance>::value
+                                   || std::is_same<P, BLS>::value>>
+VSNRAY_FUNC
+inline hit_record<Ray, primitive<unsigned>> intersect(const RayType &ray,
+    const bvh_ref_t<P, bvh_multi_node<TopLevelBVH<P>::Width>> &bvh)
+{
+  constexpr detail::traversal_type TT
+      = std::is_same<RayType, ShadowRay>::value ? detail::AnyHit
+                                                : detail::ClosestHit;
+  TopLevelBVHIntersector<RayType> isect;
+  return intersect_ray1_bvhN<TT>(*(const Ray *)&ray, bvh, isect);
+}
+#endif
 #endif
 
 } // namespace visionaray::dco

@@ -22,12 +22,8 @@ struct Instance
 #ifdef WITH_OWL
   // the group's BLASes
   OwlBLASRef theBVH;
-#elif defined(WITH_CUDA)
-  cuda_bvh<BLS>::bvh_ref theBVH;
-#elif defined(WITH_HIP)
-  hip_bvh<BLS>::bvh_ref theBVH;
 #else
-  bvh<BLS>::bvh_ref theBVH;
+  TopLevelBVH<BLS>::bvh_ref theBVH;
 #endif
   mat4 *xfms;
   mat3 *normalXfms;
