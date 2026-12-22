@@ -252,8 +252,9 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
 
       float4 tangent = getTangent(geom, hitRec.primID, hitRec.localHitPos, uv);
       if (length(sn) > 0.f && length(tangent.xyz()) > 0.f) {
-        tng = normalize(tangent.xyz());
-        btng = normalize(cross(sn, tng)) * tangent.w;
+        tng = top_left(getTransform(inst, ray)) * tangent.xyz();
+        tng = normalize(tng - sn * dot(sn, tng));
+        btng = cross(sn, tng) * tangent.w;
         sn = getPerturbedNormal(
             mat, onDevice, attribs, hitRec.localHitPos, hitRec.primID, tng, btng, sn);
       }

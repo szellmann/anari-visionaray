@@ -67,7 +67,8 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     vec3f btng{0.f};
     float4 tng4 = getTangent(geom, hr.prim_id, localHitPos, uv);
     if (length(sn) > 0.f && length(tng4.xyz()) > 0.f) {
-      tng = tng4.xyz();
+      tng = top_left(getTransform(inst, ray)) * tng4.xyz();
+      tng = normalize(tng - sn * dot(sn, tng));
       btng = cross(sn, tng) * tng4.w;
       sn = getPerturbedNormal(
           mat, onDevice, attribs, localHitPos, hr.prim_id, tng, btng, sn);
