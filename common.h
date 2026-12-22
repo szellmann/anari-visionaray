@@ -23,7 +23,9 @@
 #endif
 #endif
 #ifdef __GNUC__
+#ifndef __EMSCRIPTEN__
 #include <execinfo.h>
+#endif
 #include <sys/time.h>
 #endif
 
