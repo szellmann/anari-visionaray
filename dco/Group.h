@@ -49,6 +49,11 @@ struct World
   LightRef *allLights;
 
   unsigned numLights;
+
+  // the lights rays can hit, as indices into allLights
+  unsigned *hittableLights;
+
+  unsigned numHittableLights;
 };
 
 VSNRAY_FUNC
@@ -58,6 +63,8 @@ inline World createWorld()
   world.worldID = UINT_MAX;
   world.allLights = nullptr;
   world.numLights = 0u;
+  world.hittableLights = nullptr;
+  world.numHittableLights = 0u;
   return world;
 }
 

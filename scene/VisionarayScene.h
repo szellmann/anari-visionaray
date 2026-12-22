@@ -30,6 +30,10 @@ struct VisionarayScene
   // flat list of lights (only used if type is World!)
   DeviceObjectArray<dco::LightRef> m_allLights;
 
+  // the lights rays can hit, as indices into m_allLights (only used if type
+  // is World!)
+  DeviceObjectArray<unsigned> m_hittableLights;
+
   // managed lights (geometry lights the scene created itself
   // and needs to make sure are properly freed when no longer needed)
   std::vector<dco::Light> m_managedLights;
@@ -49,6 +53,8 @@ struct VisionarayScene
   VisionarayScene(Type type, VisionarayGlobalState *state);
   ~VisionarayScene();
   void commit();
+  // rebuilds the list of the lights rays can hit, for changed lights
+  void updateHittableLights();
   void reset();
   void release();
   bool isValid() const;
@@ -67,6 +73,7 @@ struct VisionarayScene
   void copyToDevice();
 
  private:
+  void buildHittableLights();
   void dispatch();
 
   VisionarayGlobalState *deviceState();

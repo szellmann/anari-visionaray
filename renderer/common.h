@@ -1839,19 +1839,14 @@ inline HitRecLight intersectLights(const Ray &ray, unsigned worldID,
     const DeviceObjectRegistry &onDevice, unsigned bounceID)
 {
   HitRecLight hr;
-  dco::World world = onDevice.worlds[worldID];
+  const dco::World &world = onDevice.worlds[worldID];
   bool lightVisible = false;
-  for (unsigned lightID=0; lightID<world.numLights; ++lightID) {
-    // skip the lights rays can't hit before transforming them
-    const dco::Light &untransformed
-        = onDevice.lights[world.allLights[lightID].lightID];
-    if (bounceID == 0 && !untransformed.visible) continue;
-    if (untransformed.type == dco::Light::Point
-        && untransformed.asPoint.radius < FLT_MIN) continue; // delta light
-    if (untransformed.type != dco::Light::HDRI
-        && untransformed.type != dco::Light::Quad
-        && untransformed.type != dco::Light::Point) continue;
-    // only now call getLight() which also transforms, etc.
+  for (unsigned i=0; i<world.numHittableLights; ++i) {
+    const unsigned lightID = world.hittableLights[i];
+    // skip invisible lights before transforming them
+    if (bounceID == 0
+        && !onDevice.lights[world.allLights[lightID].lightID].visible)
+      continue;
     const dco::Light &light = getLight(world.allLights, lightID, onDevice);
     if (light.type == dco::Light::HDRI) {
       HitRecLight hrl = {};

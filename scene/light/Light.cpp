@@ -52,6 +52,8 @@ Light *Light::createInstance(std::string_view subtype, VisionarayGlobalState *s)
 void Light::dispatch()
 {
   deviceState()->dcos.lights.update(vlight.lightID, vlight);
+  // worlds rebuild their lists of hittable lights
+  deviceState()->objectUpdates.lastLightCommit = helium::newTimeStamp();
 }
 
 } // namespace visionaray

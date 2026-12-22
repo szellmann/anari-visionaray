@@ -32,6 +32,7 @@ struct World : public Object
   void rebuildBLSs();
   void recommitBLSs();
   void rebuildTLS();
+  void updateHittableLights();
   void cleanup();
 
   helium::ChangeObserverPtr<ObjectArray> m_zeroSurfaceData;
@@ -55,6 +56,7 @@ struct World : public Object
     helium::TimeStamp lastTLSBuild{0};
     helium::TimeStamp lastBLSReconstructCheck{0};
     helium::TimeStamp lastBLSCommitCheck{0};
+    helium::TimeStamp lastHittableLightsBuild{0};
   } m_objectUpdates;
 //
   VisionarayScene vscene;

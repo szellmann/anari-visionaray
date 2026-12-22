@@ -24,7 +24,8 @@ static typename dco::TopLevelBVH<P>::bvh_ref topLevelBVH(DeviceBVH<P> &bvh)
 VisionarayScene::VisionarayScene(
     VisionarayScene::Type type, VisionarayGlobalState *state)
   : type(type), m_state(state), m_TLS(state), m_worldTLS(state),
-    m_allLights(state->syncContext), m_BLSs(state->syncContext),
+    m_allLights(state->syncContext), m_hittableLights(state->syncContext),
+    m_BLSs(state->syncContext),
     m_worldBLSs(state->syncContext)
 {
   reset();
@@ -68,6 +69,8 @@ void VisionarayScene::commit()
       for (unsigned i=0; i<group.numLights; ++i)
         m_allLights.alloc({group.lights[i], inst.instID});
     }
+
+    buildHittableLights();
   } else {
     // Build TLS
     if (!m_BLSs.empty()) {
@@ -76,6 +79,15 @@ void VisionarayScene::commit()
     }
   }
 
+  dispatch();
+}
+
+void VisionarayScene::updateHittableLights()
+{
+  if (type != World)
+    return;
+
+  buildHittableLights();
   dispatch();
 }
 
@@ -90,6 +102,7 @@ void VisionarayScene::release()
   m_BLSs.clear();
   m_worldBLSs.clear();
   m_allLights.clear();
+  m_hittableLights.clear();
   for (auto vlight : m_managedLights) {
     deviceState()->dcos.lights.free(vlight.lightID);
   }
@@ -239,6 +252,21 @@ void VisionarayScene::copyToDevice()
   m_state->onDevice.lights = m_state->dcos.lights.devicePtr();
 }
 
+void VisionarayScene::buildHittableLights()
+{
+  m_hittableLights.clear();
+  for (unsigned i=0; i<m_allLights.size(); ++i) {
+    // as stored: transforms don't change type or radius
+    const dco::Light &light
+        = deviceState()->dcos.lights[m_allLights[i].lightID];
+    if (light.type == dco::Light::HDRI || light.type == dco::Light::Quad
+        || (light.type == dco::Light::Point
+            && light.asPoint.radius >= FLT_MIN)) {
+      m_hittableLights.alloc(i);
+    }
+  }
+}
+
 void VisionarayScene::dispatch()
 {
   // Dispatch world
@@ -253,6 +281,10 @@ void VisionarayScene::dispatch()
     world.allLights = m_allLights.devicePtr();
 
     world.numLights = (unsigned)m_allLights.size();
+
+    world.hittableLights = m_hittableLights.devicePtr();
+
+    world.numHittableLights = (unsigned)m_hittableLights.size();
 
     m_state->dcos.worlds.update(m_worldID, world);
   }

@@ -20,6 +20,7 @@ struct VisionarayGlobalState : public helium::BaseGlobalDeviceState
     helium::TimeStamp lastBLSReconstructSceneRequest{0};
     helium::TimeStamp lastBLSCommitSceneRequest{0};
     helium::TimeStamp lastTLSReconstructSceneRequest{0};
+    helium::TimeStamp lastLightCommit{0};
   } objectUpdates;
 
   DeviceCopyableObjects dcos;
