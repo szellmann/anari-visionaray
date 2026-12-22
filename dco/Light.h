@@ -265,27 +265,21 @@ struct Light
       inline void set_kl(float kl)
       { internal.set_kl(kl); }
 
-      template<typename RNG>
+      // Spherical rectangle of the quad as seen from refPoint (Urena et al.)
+      struct SphQuad {
+        float3 o, x, y, z;      // local reference system 'R'
+        float z0, z0sq;
+        float x0, y0, y0sq;        //
+        float x1, y1, y1sq;        // rectangle coords in 'R'
+        float x2, y2, y2sq;        //
+        float b0, b1, b0sq, k;  // misc precomputed constants
+        float S;                // solid angle of 'Q'
+      };
+
       VSNRAY_FUNC
-      inline LightSample sample(const float3 &refPoint, RNG &rng) const
+      inline SphQuad sphQuad(const float3 &refPoint) const
       {
-        // Quad light sampling technique by Urena et al. (2013)
-        // An Area-Preserving Parametrization for Spherical Rectangles
-
-        LightSample ls{};
-
-        struct {
-          float3 o, x, y, z;      // local reference system 'R'
-          float z0, z0sq;
-          float x0, y0, y0sq;        //
-          float x1, y1, y1sq;        // rectangle coords in 'R'
-          float x2, y2, y2sq;        //
-          float b0, b1, b0sq, k;  // misc precomputed constants
-          float S;                // solid angle of 'Q'
-        } squad;
-
-        // --- init squad -------------
-        {
+        SphQuad squad;
         squad.o = refPoint;
         float exl = length(geometry().e1), eyl = length(geometry().e2);
         // compute local reference system 'R'
@@ -329,7 +323,19 @@ struct Light
         squad.k = constants::two_pi<float>() - g2 - g3;
         // compute solid angle from internal angles
         squad.S = g0 + g1 - squad.k;
-        }
+        return squad;
+      }
+
+      template<typename RNG>
+      VSNRAY_FUNC
+      inline LightSample sample(const float3 &refPoint, RNG &rng) const
+      {
+        // Quad light sampling technique by Urena et al. (2013)
+        // An Area-Preserving Parametrization for Spherical Rectangles
+
+        LightSample ls{};
+
+        SphQuad squad = sphQuad(refPoint);
 
         if (squad.S == 0.f) {
           // projected area is 0
@@ -376,17 +382,13 @@ struct Light
       inline float3 radiance(const float3 &lightDir) const
       { return internal.intensity(lightDir) / area(geometry()); }
 
+      // The density sample() picks a direction with: uniform over the solid
+      // angle the quad subtends from the ray origin
       VSNRAY_FUNC
       inline float pdf(const Ray &ray, const float3 hitPos) const
       {
-        float A = area(geometry());
-        float ld = length(hitPos-ray.ori);
-        float3 L = normalize(hitPos-ray.ori);
-        float3 Nl = get_normal(hit_record<Ray,primitive<unsigned>>{},geometry());
-        float LdotNl = fmaxf(1e-10f,fabsf(dot(-L,Nl)));
-        //float solidAngle = (LdotNl*A) / (ld*ld);
-        //return 1.f/solidAngle;
-        return (ld*ld) / (LdotNl*A);
+        const float S = sphQuad(ray.ori).S;
+        return S > 0.f ? 1.f/S : 0.f;
       }
 
     } asQuad;
