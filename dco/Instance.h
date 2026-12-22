@@ -144,7 +144,11 @@ inline hit_record<Ray, primitive<unsigned>> intersect(
   xfmRay.ori = affineInv * (xfmRay.ori + transInv);
   xfmRay.dir = affineInv * xfmRay.dir;
 
-  auto hr = intersect(xfmRay,inst.theBVH);
+  // groups with a single BLS (e.g. one mesh) don't need the traversal of
+  // their BVH over BLSs
+  auto hr = inst.theBVH.num_primitives() == 1
+      ? intersect(xfmRay,inst.theBVH.primitive(0))
+      : intersect(xfmRay,inst.theBVH);
   if (hr.hit) {
     hr.isect_pos = xfmRay.ori + hr.t * xfmRay.dir;
     hr.inst_id = inst.instID;
