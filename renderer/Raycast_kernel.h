@@ -55,7 +55,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     vec3f gn_unflipped = gn;
 
     dco::AttributeRec attribs = getAttributes(geom,
-                                              inst,
+                                              &inst,
                                               hitPos,
                                               worldNormal,
                                               localHitPos,
@@ -73,7 +73,9 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
       sn = getPerturbedNormal(
           mat, onDevice, attribs, localHitPos, hr.prim_id, tng, btng, sn);
     }
-    vec4f color = getColor(mat, onDevice, attribs, localHitPos, hr.prim_id);
+    const MaterialValues mv
+        = getMaterialValues(mat, onDevice, attribs, localHitPos, hr.prim_id);
+    const float3 color = getColor(mv);
 
     // That doesn't work for instances..
     float3 shadedColor{0.f};
@@ -89,11 +91,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
         float3 lightDir = normalize(ls.dir);
         const float NdotL = fmaxf(0.f,dot(sn,lightDir));
 
-        float3 bsdf = evalMaterial(mat,
-                                   onDevice,
-                                   attribs,
-                                   localHitPos,
-                                   hr.prim_id,
+        float3 bsdf = evalMaterial(mv,
                                    gn, sn,
                                    gn_unflipped,
                                    tng, btng,
@@ -103,34 +101,34 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
       }
 
       shadedColor +=
-          color.xyz() * rendererState.ambientColor * rendererState.ambientRadiance;
+          color * rendererState.ambientColor * rendererState.ambientRadiance;
     }
     else if (rendererState.renderMode == RenderMode::PrimitiveId)
       shadedColor = randomColor(hr.prim_id).xyz();
     else if (rendererState.renderMode == RenderMode::WorldPosition)
-      shadedColor = attribs.worldPos.xyz();
+      shadedColor = attribs.worldPos;
     else if (rendererState.renderMode == RenderMode::ObjectPosition)
-      shadedColor = attribs.objectPos.xyz();
+      shadedColor = attribs.objectPos;
     else if (rendererState.renderMode == RenderMode::Ng)
       shadedColor = (gn + float3(1.f)) * float3(0.5f);
     else if (rendererState.renderMode == RenderMode::Ns)
       shadedColor = (sn + float3(1.f)) * float3(0.5f);
     else if (rendererState.renderMode == RenderMode::Albedo)
-      shadedColor = color.xyz();
+      shadedColor = color;
     else if (rendererState.renderMode == RenderMode::Tangent)
       shadedColor = (tng + float3(1.f)) * float3(0.5f);
     else if (rendererState.renderMode == RenderMode::Bitangent)
       shadedColor = (btng + float3(1.f)) * float3(0.5f);
     else if (rendererState.renderMode == RenderMode::GeometryAttribute0)
-      shadedColor = attribs._0.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::_0).xyz();
     else if (rendererState.renderMode == RenderMode::GeometryAttribute1)
-      shadedColor = attribs._1.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::_1).xyz();
     else if (rendererState.renderMode == RenderMode::GeometryAttribute2)
-      shadedColor = attribs._2.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::_2).xyz();
     else if (rendererState.renderMode == RenderMode::GeometryAttribute3)
-      shadedColor = attribs._3.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::_3).xyz();
     else if (rendererState.renderMode == RenderMode::GeometryColor)
-      shadedColor = attribs.color.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::Color).xyz();
 
 
     float a = getOpacity(mat, onDevice, attribs, localHitPos, hr.prim_id);
@@ -141,7 +139,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
       result.depth = hr.t;
       result.Ng = gn;
       result.Ns = sn;
-      result.albedo = color.xyz();
+      result.albedo = color;
       result.primId = hr.prim_id;
       result.objId = group.objIds[hr.geom_id];
       result.instId = inst.userID;

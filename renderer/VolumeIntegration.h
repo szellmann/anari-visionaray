@@ -485,19 +485,14 @@ inline float rayMarchVolume(ScreenSample &ss,
 
             LightSample ls = sampleLight(onDevice, lightRef, P, ss.random);
 
-            dco::Material mat = dco::createMaterial();
-            mat.type = dco::Material::Matte;
-            mat.asMatte.color = dco::createMaterialParamRGB();
-            mat.asMatte.color.rgb = sample.xyz();
+            MaterialValues mv = {};
+            mv.type = dco::Material::Matte;
+            mv.baseColor = sample.xyz();
 
             vec3 lightDir = normalize(ls.dir);
             const float NdotL = fmaxf(0.f,dot(gn,lightDir));
 
-            auto color = evalMaterial(mat,
-                                      onDevice,
-                                      {}, // attribs, not used..
-                                      float3(0.f), // objPos, not used..
-                                      UINT_MAX, // primID, not used..
+            auto color = evalMaterial(mv,
                                       gn, gn,
                                       gn_unflipped,
                                       float3(0.f), float3(0.f), // tangent, bitangent
