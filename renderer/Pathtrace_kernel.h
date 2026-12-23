@@ -194,10 +194,13 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
 
     const dco::Instance &inst = onDevice.instances[hitRec.instID];
     const dco::Group &group = onDevice.groups[inst.groupID];
+    // volumes have a material, too:
+    const dco::Material &mat = onDevice.materials[group.materials[hitRec.objID]];
 
     dco::AttributeRec attribs = {};
+    MaterialValues mv;
 
-    float4 color{1.f};
+    float3 color{1.f};
     float transmission{0.f};
     float3 gn_unflipped{0.f};
     float3 tng{0.f}, btng{0.f};
@@ -231,10 +234,12 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       if (dot(gn,viewDir) < 0.f) gn = -gn;
       if (dot(sn,viewDir) < 0.f) sn = -sn;
 
-      color.xyz() = hitRec.asVolume.albedo;
+      mv = getMaterialValues(
+          mat, onDevice, attribs, hitRec.localHitPos, hitRec.primID);
+
+      color = hitRec.asVolume.albedo;
     } else {
       const dco::Geometry &geom = onDevice.geometries[group.geoms[hitRec.objID]];
-      const dco::Material &mat = onDevice.materials[group.materials[hitRec.objID]];
 
       float2 uv{hitRec.asSurface.u,hitRec.asSurface.v};
       getNormals(geom, hitRec.primID, hitRec.localHitPos, uv, gn, sn);
@@ -251,7 +256,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       if (dot(sn,viewDir) < 0.f) sn = -sn;
 
       attribs = getAttributes(geom,
-                              inst,
+                              &inst,
                               hitPos,
                               worldNormal,
                               hitRec.localHitPos,
@@ -259,10 +264,12 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
                               hitRec.primID,
                               uv);
 
-      color = getColor(mat, onDevice, attribs, hitRec.localHitPos, hitRec.primID);
-
-      transmission = getTransmission(
+      mv = getMaterialValues(
           mat, onDevice, attribs, hitRec.localHitPos, hitRec.primID);
+
+      color = getColor(mv);
+
+      transmission = mv.transmission * (1.f-mv.metallic);
 
       // Hit from the inside? Then the ray traveled through the medium:
       if (transmission > 0.f && dot(gn_unflipped,viewDir) < 0.f) {
@@ -317,7 +324,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       result.instId = inst.userID;
       result.Ng = gn;
       result.Ns = sn;
-      result.albedo = color.xyz();
+      result.albedo = color;
 
       // Compute motion vector; assume for now the hit was diffuse!
       recti viewport{0,0,(int)ss.frameSize.x,(int)ss.frameSize.y};
@@ -352,13 +359,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       else
         shadedColor = float3(1,1,1);
 
-      const auto &mat = onDevice.materials[group.materials[hitRec.objID]];
-      if (mat.type != dco::Material::Unknown) {
-        lightSample.f = evalMaterial(mat,
-                                     onDevice,
-                                     attribs,
-                                     hitRec.localHitPos,
-                                     hitRec.primID,
+      if (mv.type != dco::Material::Unknown) {
+        lightSample.f = evalMaterial(mv,
                                      gn, sn,
                                      gn_unflipped,
                                      tng, btng,
@@ -378,11 +380,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
         bsdfSample.isSpecular = false;
         bsdfSample.isTransmissive = false;
       } else {
-        bsdfSample = sampleMaterial(mat,
-                                    onDevice,
-                                    attribs,
-                                    hitRec.localHitPos,
-                                    hitRec.primID,
+        bsdfSample = sampleMaterial(mv,
                                     gn, sn,
                                     gn_unflipped,
                                     tng, btng,
@@ -415,9 +413,9 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
     else if (rendererState.renderMode == RenderMode::PrimitiveId)
       shadedColor = randomColor(result.primId).xyz();
     else if (rendererState.renderMode == RenderMode::WorldPosition)
-      shadedColor = attribs.worldPos.xyz();
+      shadedColor = attribs.worldPos;
     else if (rendererState.renderMode == RenderMode::ObjectPosition)
-      shadedColor = attribs.objectPos.xyz();
+      shadedColor = attribs.objectPos;
     else if (rendererState.renderMode == RenderMode::Ng)
       shadedColor = (gn + float3(1.f)) * float3(0.5f);
     else if (rendererState.renderMode == RenderMode::Ns)
@@ -427,7 +425,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
     else if (rendererState.renderMode == RenderMode::Bitangent)
       shadedColor = (btng + float3(1.f)) * float3(0.5f);
     else if (rendererState.renderMode == RenderMode::Albedo)
-      shadedColor = color.xyz();
+      shadedColor = color;
     else if (rendererState.renderMode == RenderMode::MotionVec) {
       vec2 xy = result.motionVec.xy();
       float x = xy.x, y = xy.y;
@@ -437,18 +435,18 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       vec3 hsv(angle,1.f,mag);
       shadedColor = hsv2rgb(hsv);
     } else if (rendererState.renderMode == RenderMode::GeometryAttribute0)
-      shadedColor = attribs._0.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::_0).xyz();
     else if (rendererState.renderMode == RenderMode::GeometryAttribute1)
-      shadedColor = attribs._1.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::_1).xyz();
     else if (rendererState.renderMode == RenderMode::GeometryAttribute2)
-      shadedColor = attribs._2.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::_2).xyz();
     else if (rendererState.renderMode == RenderMode::GeometryAttribute3)
-      shadedColor = attribs._3.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::_3).xyz();
     else if (rendererState.renderMode == RenderMode::GeometryColor)
-      shadedColor = attribs.color.xyz();
+      shadedColor = getAttribute(attribs, dco::Attribute::Color).xyz();
 
     if (rendererState.renderMode == RenderMode::Default)
-      baseColor = color.xyz() * (1.f-transmission); // for ambient light
+      baseColor = color * (1.f-transmission); // for ambient light
     else
       baseColor = shadedColor;
   }

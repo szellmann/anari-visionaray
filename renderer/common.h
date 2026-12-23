@@ -362,7 +362,7 @@ static __noinline__
 inline
 #endif
 vec4 getAttribute(const dco::Geometry &geom,
-                  const dco::Instance &inst,
+                  const dco::Instance *inst,
                   dco::Attribute attrib,
                   unsigned primID,
                   const vec2 uv)
@@ -379,7 +379,6 @@ vec4 getAttribute(const dco::Geometry &geom,
   dco::Array vertexColors = geom.vertex.attributes[(int)attrib];
   dco::Array primitiveColors = geom.primitiveAttributes[(int)attrib];
   dco::Uniform geometryColor = geom.uniformAttributes[(int)attrib];
-  dco::Uniform instanceColor = inst.uniformAttributes[(int)attrib];
 
   const TypeInfo &faceVaryingColorInfo = faceVaryingColors.typeInfo;
   const TypeInfo &vertexColorInfo = vertexColors.typeInfo;
@@ -509,8 +508,8 @@ vec4 getAttribute(const dco::Geometry &geom,
     color = toRGBA(source, primitiveColorInfo);
   } else if (geometryColor.isSet) {
     color = geometryColor.value;
-  } else if (instanceColor.isSet) {
-    color = instanceColor.value;
+  } else if (inst && inst->uniformAttributes[(int)attrib].isSet) {
+    color = inst->uniformAttributes[(int)attrib].value;
   }
 
   return color;
@@ -518,7 +517,7 @@ vec4 getAttribute(const dco::Geometry &geom,
 
 VSNRAY_FUNC
 inline dco::AttributeRec getAttributes(const dco::Geometry &geom,
-                                       const dco::Instance &inst,
+                                       const dco::Instance *inst,
                                        float3 worldPos,
                                        float3 worldNormal,
                                        float3 objectPos,
@@ -527,17 +526,34 @@ inline dco::AttributeRec getAttributes(const dco::Geometry &geom,
                                        const vec2 uv)
 {
   dco::AttributeRec res;
-  res._0 = getAttribute(geom, inst, dco::Attribute::_0, primID, uv);
-  res._1 = getAttribute(geom, inst, dco::Attribute::_1, primID, uv);
-  res._2 = getAttribute(geom, inst, dco::Attribute::_2, primID, uv);
-  res._3 = getAttribute(geom, inst, dco::Attribute::_3, primID, uv);
-  res.color = getAttribute(geom, inst, dco::Attribute::Color, primID, uv);
-  // hit attributes:
-  res.worldPos = float4(worldPos,1.f);
-  res.worldNormal = float4(worldNormal,1.f);
-  res.objectPos = float4(objectPos,1.f);
-  res.objectNormal = float4(objectNormal,1.f);
+  res.geom = &geom;
+  res.inst = inst;
+  res.primID = primID;
+  res.uv = uv;
+  res.worldPos = worldPos;
+  res.worldNormal = worldNormal;
+  res.objectPos = objectPos;
+  res.objectNormal = objectNormal;
   return res;
+}
+
+// Looks up a single attribute; only do that when it's needed
+VSNRAY_FUNC
+inline vec4 getAttribute(const dco::AttributeRec &attribs, dco::Attribute attrib)
+{
+  switch (attrib) {
+  case dco::Attribute::WorldPos: return float4(attribs.worldPos,1.f);
+  case dco::Attribute::WorldNormal: return float4(attribs.worldNormal,1.f);
+  case dco::Attribute::ObjectPos: return float4(attribs.objectPos,1.f);
+  case dco::Attribute::ObjectNormal: return float4(attribs.objectNormal,1.f);
+  default: break;
+  }
+
+  if (!attribs.geom)
+    return float4(0.f,0.f,0.f,1.f);
+
+  return getAttribute(
+      *attribs.geom, attribs.inst, attrib, attribs.primID, attribs.uv);
 }
 
 // Out of line, getSample() keeps the CUDA kernels much smaller. Not so with
@@ -562,7 +578,7 @@ vec4 getSample(const dco::Sampler &samp,
         + (primID * info.sizeInBytes) + (samp.asPrimitive.offset * info.sizeInBytes);
     return toRGBA(source, info);
   } else if (samp.type == dco::Sampler::Transform) {
-    vec4f inAttr = attribs.get(samp.inAttribute);
+    vec4f inAttr = getAttribute(attribs, samp.inAttribute);
     return samp.outTransform * inAttr + samp.outOffset;
   } else if (samp.type == dco::Sampler::Volume) {
     vec4f inPos(objPos,1.f);
@@ -579,7 +595,7 @@ vec4 getSample(const dco::Sampler &samp,
     }
     return samp.outTransform * s + samp.outOffset;
   } else {
-    vec4f inAttr = attribs.get(samp.inAttribute);
+    vec4f inAttr = getAttribute(attribs, samp.inAttribute);
 
     inAttr = samp.inTransform * inAttr + samp.inOffset;
 
@@ -607,7 +623,7 @@ inline vec4 getRGBA(const dco::MaterialParamRGB &param,
     return getSample(
         onDevice.samplers[param.samplerID], onDevice, attribs, objPos, primID);
   else if (param.attribute != dco::Attribute::None)
-    return attribs.get(param.attribute);
+    return getAttribute(attribs, param.attribute);
   else
     return vec4f(param.rgb, 1.f);
 }
@@ -623,7 +639,7 @@ inline vec2 getUV(const dco::MaterialParamUV &param,
     return getSample(
         onDevice.samplers[param.samplerID], onDevice, attribs, objPos, primID).xy();
   else if (param.attribute != dco::Attribute::None)
-    return attribs.get(param.attribute).xy();
+    return getAttribute(attribs, param.attribute).xy();
   else
     return param.uv;
 }
@@ -639,7 +655,7 @@ inline float getF(const dco::MaterialParamF &param,
     return getSample(
         onDevice.samplers[param.samplerID], onDevice, attribs, objPos, primID).x;
   else if (param.attribute != dco::Attribute::None)
-    return attribs.get(param.attribute).x;
+    return getAttribute(attribs, param.attribute).x;
   else
     return param.f;
 }
@@ -691,6 +707,9 @@ inline float getOpacity(const dco::Material &mat,
                         float3 objPos,
                         unsigned primID)
 {
+  if (mat.isOpaque())
+    return 1.f;
+
   float opacity = 1.f;
   dco::AlphaMode mode{dco::AlphaMode::Opaque};
   float cutoff = 0.5f;
@@ -701,7 +720,8 @@ inline float getOpacity(const dco::Material &mat,
     mode = mat.asMatte.alphaMode;
     cutoff = mat.asMatte.alphaCutoff;
   } else if (mat.type == dco::Material::PhysicallyBased) {
-    vec4f color = getColorPBM(mat, onDevice, attribs, objPos, primID);
+    vec4f color = getRGBA(
+        mat.asPhysicallyBased.baseColor, onDevice, attribs, objPos, primID);
     opacity = color.w *
         getF(mat.asPhysicallyBased.opacity, onDevice, attribs, objPos, primID);
     mode = mat.asPhysicallyBased.alphaMode;
@@ -779,6 +799,82 @@ inline float3 beerLambert(const float3 &tau)
   return float3(expf(-fmaxf(0.f,tau.x)),
                 expf(-fmaxf(0.f,tau.y)),
                 expf(-fmaxf(0.f,tau.z)));
+}
+
+// Material parameters at a hit, evaluated once and shared by eval and sampling
+struct MaterialValues
+{
+  dco::Material::Type type;
+  float3 baseColor;
+  // PhysicallyBased only; those of unused lobes aren't looked up:
+  float metallic;
+  float roughness;
+  float transmission;
+  float ior;
+  float anisotropyStrength;
+  float anisotropyRotation;
+  float2 anisotropyDirection;
+  float clearcoat;
+  float clearcoatRoughness;
+  float3 sheenColor;
+  float sheenRoughness;
+};
+
+VSNRAY_FUNC
+inline MaterialValues getMaterialValues(const dco::Material &mat,
+                                        const DeviceObjectRegistry &onDevice,
+                                        const dco::AttributeRec &attribs,
+                                        float3 objPos,
+                                        unsigned primID)
+{
+  MaterialValues mv;
+  memset(&mv,0,sizeof(mv));
+  mv.type = mat.type;
+
+  if (mat.type == dco::Material::Matte) {
+    mv.baseColor = getColorMatte(mat, onDevice, attribs, objPos, primID).xyz();
+  } else if (mat.type == dco::Material::PhysicallyBased) {
+    const auto &pbm = mat.asPhysicallyBased;
+
+    mv.baseColor = getRGBA(pbm.baseColor, onDevice, attribs, objPos, primID).xyz();
+    mv.metallic = getF(pbm.metallic, onDevice, attribs, objPos, primID);
+    mv.roughness = getF(pbm.roughness, onDevice, attribs, objPos, primID);
+    mv.ior = pbm.ior;
+
+    // metals don't transmit:
+    if (mat.isTransmissive() && mv.metallic < 1.f)
+      mv.transmission = getF(pbm.transmission, onDevice, attribs, objPos, primID);
+
+    mv.anisotropyStrength
+        = getF(pbm.anisotropyStrength, onDevice, attribs, objPos, primID);
+    if (mv.anisotropyStrength > 0.f) {
+      mv.anisotropyDirection
+          = getUV(pbm.anisotropyDirection, onDevice, attribs, objPos, primID);
+      mv.anisotropyRotation
+          = getF(pbm.anisotropyRotation, onDevice, attribs, objPos, primID);
+    }
+
+    mv.clearcoat = getF(pbm.clearcoat, onDevice, attribs, objPos, primID);
+    if (mv.clearcoat > 0.f) {
+      mv.clearcoatRoughness
+          = getF(pbm.clearcoatRoughness, onDevice, attribs, objPos, primID);
+    }
+
+    mv.sheenColor = getRGBA(pbm.sheenColor, onDevice, attribs, objPos, primID).xyz();
+    if (max_element(mv.sheenColor) > 0.f) {
+      mv.sheenRoughness
+          = getF(pbm.sheenRoughness, onDevice, attribs, objPos, primID);
+    }
+  }
+
+  return mv;
+}
+
+// Same as getColor(mat,...)
+VSNRAY_FUNC
+inline float3 getColor(const MaterialValues &mv)
+{
+  return lerp_r(mv.baseColor, float3(0.f), mv.metallic);
 }
 
 VSNRAY_FUNC
@@ -1170,39 +1266,27 @@ inline void pdfGGXVNDF(const float3 &lightDir,
 }
 
 VSNRAY_FUNC
-inline void getAnisotropicBasis(const dco::Material &mat,
-                                const DeviceObjectRegistry &onDevice,
-                                const dco::AttributeRec &attribs,
-                                float3 objPos,
-                                unsigned primID,
+inline void getAnisotropicBasis(const MaterialValues &mv,
                                 const vec3 T, const vec3 B, const vec3 Ns,
                                 float3 &anisotropicT, float3 &anisotropicB)
 {
-  float2 direction = getUV(
-      mat.asPhysicallyBased.anisotropyDirection, onDevice, attribs, objPos, primID);
-  const float angle = getF(
-      mat.asPhysicallyBased.anisotropyRotation, onDevice, attribs, objPos, primID);
-  const float2 rotation(cosf(angle), sinf(angle));
-  direction = mat2(rotation.x, rotation.y, -rotation.y, rotation.x) * normalize(direction);
+  const float2 rotation(cosf(mv.anisotropyRotation), sinf(mv.anisotropyRotation));
+  const float2 direction = mat2(rotation.x, rotation.y, -rotation.y, rotation.x)
+      * normalize(mv.anisotropyDirection);
   const mat3 TBN(T,B,Ns);
   anisotropicT = normalize(TBN * float3(direction, 0.f));
   anisotropicB = normalize(cross(Ns, anisotropicT));
 }
 
 VSNRAY_FUNC
-inline vec3 evalMatteMaterial(const dco::Material &mat,
-                              const DeviceObjectRegistry &onDevice,
-                              const dco::AttributeRec &attribs,
-                              float3 objPos,
-                              unsigned primID,
+inline vec3 evalMatteMaterial(const MaterialValues &mv,
                               const vec3 Ng, const vec3 Ns,
                               const vec3 Ng_unflipped,
                               const vec3 T, const vec3 B,
                               const vec3 viewDir, const vec3 lightDir,
                               float *pdf = nullptr)
 {
-  const vec3 color = getColorMatte(mat, onDevice, attribs, objPos, primID).xyz();
-  vec3 diffuseBRDF = color * Fd_Lambert();
+  vec3 diffuseBRDF = mv.baseColor * Fd_Lambert();
   if (pdf != nullptr) {
     *pdf = fmaxf(0.f,dot(Ns,lightDir)) * constants::inv_pi<float>();
   }
@@ -1210,43 +1294,24 @@ inline vec3 evalMatteMaterial(const dco::Material &mat,
 }
 
 VSNRAY_FUNC
-inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
-                                        const DeviceObjectRegistry &onDevice,
-                                        const dco::AttributeRec &attribs,
-                                        float3 objPos,
-                                        unsigned primID,
+inline vec3 evalPhysicallyBasedMaterial(const MaterialValues &mv,
                                         const vec3 Ng, const vec3 Ns,
                                         const vec3 Ng_unflipped,
                                         const vec3 T, const vec3 B,
                                         const vec3 viewDir, const vec3 lightDir,
                                         float *pdf = nullptr)
 {
-  const float metallic = getF(
-      mat.asPhysicallyBased.metallic, onDevice, attribs, objPos, primID);
-  const float roughness = getF(
-      mat.asPhysicallyBased.roughness, onDevice, attribs, objPos, primID);
+  const vec3 baseColor = mv.baseColor;
+  const float metallic = mv.metallic;
+  const float transmission = mv.transmission;
+  const float ior = mv.ior;
+  const float anisotropyStrength = mv.anisotropyStrength;
+  const float clearcoat = mv.clearcoat;
+  const vec3 sheenColor = mv.sheenColor;
 
-  const float anisotropyStrength = getF(
-      mat.asPhysicallyBased.anisotropyStrength, onDevice, attribs, objPos, primID);
-  const float clearcoat = getF(
-      mat.asPhysicallyBased.clearcoat, onDevice, attribs, objPos, primID);
-  const float clearcoatRoughness = getF(
-      mat.asPhysicallyBased.clearcoatRoughness, onDevice, attribs, objPos, primID);
-
-  // metals don't transmit:
-  const float transmission = !mat.isTransmissive() || metallic >= 1.f ? 0.f : getF(
-      mat.asPhysicallyBased.transmission, onDevice, attribs, objPos, primID);
-
-  const float ior = mat.asPhysicallyBased.ior;
-
-  vec3 sheenColor = getRGBA(
-      mat.asPhysicallyBased.sheenColor, onDevice, attribs, objPos, primID).xyz();
-  const float sheenRoughness = getF(
-      mat.asPhysicallyBased.sheenRoughness, onDevice, attribs, objPos, primID);
-
-  const float perceptualRoughness = mapRoughness(roughness);
-  const float perceptualClearcoatRoughness = mapRoughness(clearcoatRoughness);
-  const float perceptualSheenRoughness = mapRoughness(sheenRoughness);
+  const float perceptualRoughness = mapRoughness(mv.roughness);
+  const float perceptualClearcoatRoughness = mapRoughness(mv.clearcoatRoughness);
+  const float perceptualSheenRoughness = mapRoughness(mv.sheenRoughness);
 
   const float alpha = perceptualRoughness * perceptualRoughness;
   const float clearcoatAlpha = perceptualClearcoatRoughness * perceptualClearcoatRoughness;
@@ -1255,8 +1320,7 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
   // anisotropic basis:
   float3 anisotropicT{0.f}, anisotropicB{0.f};
   if (anisotropyStrength > 0.f) {
-    getAnisotropicBasis(mat, onDevice, attribs, objPos, primID, T, B, Ns,
-                        anisotropicT, anisotropicB);
+    getAnisotropicBasis(mv, T, B, Ns, anisotropicT, anisotropicB);
   }
 
   constexpr float EPS = 1e-14f;
@@ -1268,10 +1332,6 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
   const float LdotH = fmaxf(EPS,dot(lightDir,H));
   const float TdotH = dot(anisotropicT,H);
   const float BdotH = dot(anisotropicB,H);
-
-  // Get baseColor:
-  vec3 baseColor = getRGBA(
-      mat.asPhysicallyBased.baseColor, onDevice, attribs, objPos, primID).xyz();
 
   // Metallic materials don't reflect diffusely:
   vec3 diffuseColor = lerp_r(baseColor, vec3f(0.f), metallic);
@@ -1423,11 +1483,7 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
 }
 
 VSNRAY_FUNC
-inline vec3 evalMaterial(const dco::Material &mat,
-                         const DeviceObjectRegistry &onDevice,
-                         const dco::AttributeRec &attribs,
-                         float3 objPos,
-                         unsigned primID,
+inline vec3 evalMaterial(const MaterialValues &mv,
                          const vec3 Ng, const vec3 Ns,
                          const vec3 Ng_unflipped,
                          const vec3 T, const vec3 B,
@@ -1435,23 +1491,15 @@ inline vec3 evalMaterial(const dco::Material &mat,
                          float *pdf = nullptr)
 {
   vec3 materialColor{0.f, 0.f, 0.f};
-  if (mat.type == dco::Material::Matte) {
-    materialColor = evalMatteMaterial(mat,
-                                      onDevice,
-                                      attribs,
-                                      objPos,
-                                      primID,
+  if (mv.type == dco::Material::Matte) {
+    materialColor = evalMatteMaterial(mv,
                                       Ng, Ns,
                                       Ng_unflipped,
                                       T, B,
                                       viewDir, lightDir,
                                       pdf);
-  } else if (mat.type == dco::Material::PhysicallyBased) {
-    materialColor = evalPhysicallyBasedMaterial(mat,
-                                                onDevice,
-                                                attribs,
-                                                objPos,
-                                                primID,
+  } else if (mv.type == dco::Material::PhysicallyBased) {
+    materialColor = evalPhysicallyBasedMaterial(mv,
                                                 Ng, Ns,
                                                 Ng_unflipped,
                                                 T, B,
@@ -1504,43 +1552,24 @@ inline float3 sampleGGXVNDF(float3 viewDir, // in local coordinates (0,0,1)
 }
 
 VSNRAY_FUNC
-inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
-                                                const DeviceObjectRegistry &onDevice,
-                                                const dco::AttributeRec &attribs,
-                                                vec3f objPos,
-                                                unsigned primID,
+inline BSDFSample samplePhysicallyBasedMaterial(const MaterialValues &mv,
                                                 const vec3 Ng, const vec3 Ns,
                                                 const vec3 Ng_unflipped,
                                                 const vec3 T, const vec3 B,
                                                 const vec3 viewDir,
                                                 Random &rnd)
 {
-  const float metallic = getF(
-      mat.asPhysicallyBased.metallic, onDevice, attribs, objPos, primID);
-  const float roughness = getF(
-      mat.asPhysicallyBased.roughness, onDevice, attribs, objPos, primID);
+  const vec3 baseColor = mv.baseColor;
+  const float metallic = mv.metallic;
+  const float transmission = mv.transmission;
+  const float ior = mv.ior;
+  const float anisotropyStrength = mv.anisotropyStrength;
+  const float clearcoat = mv.clearcoat;
+  const vec3 sheenColor = mv.sheenColor;
 
-  const float anisotropyStrength = getF(
-      mat.asPhysicallyBased.anisotropyStrength, onDevice, attribs, objPos, primID);
-  const float clearcoat = getF(
-      mat.asPhysicallyBased.clearcoat, onDevice, attribs, objPos, primID);
-  const float clearcoatRoughness = getF(
-      mat.asPhysicallyBased.clearcoatRoughness, onDevice, attribs, objPos, primID);
-
-  // metals don't transmit:
-  const float transmission = !mat.isTransmissive() || metallic >= 1.f ? 0.f : getF(
-      mat.asPhysicallyBased.transmission, onDevice, attribs, objPos, primID);
-
-  const float ior = mat.asPhysicallyBased.ior;
-
-  vec3 sheenColor = getRGBA(
-      mat.asPhysicallyBased.sheenColor, onDevice, attribs, objPos, primID).xyz();
-  const float sheenRoughness = getF(
-      mat.asPhysicallyBased.sheenRoughness, onDevice, attribs, objPos, primID);
-
-  const float perceptualRoughness = mapRoughness(roughness);
-  const float perceptualClearcoatRoughness = mapRoughness(clearcoatRoughness);
-  const float perceptualSheenRoughness = mapRoughness(sheenRoughness);
+  const float perceptualRoughness = mapRoughness(mv.roughness);
+  const float perceptualClearcoatRoughness = mapRoughness(mv.clearcoatRoughness);
+  const float perceptualSheenRoughness = mapRoughness(mv.sheenRoughness);
 
   const float alpha = perceptualRoughness * perceptualRoughness;
   const float clearcoatAlpha = perceptualClearcoatRoughness * perceptualClearcoatRoughness;
@@ -1549,16 +1578,11 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   // anisotropic basis:
   float3 anisotropicT{0.f}, anisotropicB{0.f};
   if (anisotropyStrength > 0.f) {
-    getAnisotropicBasis(mat, onDevice, attribs, objPos, primID, T, B, Ns,
-                        anisotropicT, anisotropicB);
+    getAnisotropicBasis(mv, T, B, Ns, anisotropicT, anisotropicB);
   }
 
   constexpr float EPS = 1e-14f;
   const float NdotV = fmaxf(EPS,dot(Ns,viewDir));
-
-  // Get baseColor:
-  vec3 baseColor = getRGBA(
-      mat.asPhysicallyBased.baseColor, onDevice, attribs, objPos, primID).xyz();
 
   // Metallic materials don't reflect diffusely:
   vec3 diffuseColor = lerp_r(baseColor, vec3f(0.f), metallic);
@@ -1695,11 +1719,7 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   result.pdf = pDiff*pdfDiff + pSpec*pdfSpec + pTrans*pdfTrans + pClear*pdfClear
                 + pSheen*pdfSheen;
 
-  result.f = evalPhysicallyBasedMaterial(mat,
-                                         onDevice,
-                                         attribs,
-                                         objPos,
-                                         primID,
+  result.f = evalPhysicallyBasedMaterial(mv,
                                          Ng, Ns,
                                          Ng_unflipped,
                                          T, B,
@@ -1718,11 +1738,7 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
 }
 
 VSNRAY_FUNC
-inline BSDFSample sampleMaterial(const dco::Material &mat,
-                                 const DeviceObjectRegistry &onDevice,
-                                 const dco::AttributeRec &attribs,
-                                 vec3f objPos,
-                                 unsigned primID,
+inline BSDFSample sampleMaterial(const MaterialValues &mv,
                                  const vec3 Ng, const vec3 Ns,
                                  const vec3 Ng_unflipped,
                                  const vec3 T, const vec3 B,
@@ -1732,7 +1748,7 @@ inline BSDFSample sampleMaterial(const dco::Material &mat,
   BSDFSample result;
   result.isSpecular = false;
   result.isTransmissive = false;
-  if (mat.type == dco::Material::Matte) {
+  if (mv.type == dco::Material::Matte) {
     auto w = faceforward(Ns, viewDir, Ng);
     auto v = fabsf(w.x) > fabsf(w.y) ? normalize(vec3(-w.z,0.f,w.x))
                                      : normalize(vec3(0.f,w.z,-w.y));
@@ -1740,23 +1756,15 @@ inline BSDFSample sampleMaterial(const dco::Material &mat,
     auto sp = cosine_sample_hemisphere(rnd(), rnd());
     result.dir = normalize(sp.x*u+sp.y*v+sp.z*w);
     result.pdf = fmaxf(0.f,dot(Ns,result.dir)) * constants::inv_pi<float>();
-    result.f = evalMatteMaterial(mat,
-                                 onDevice,
-                                 attribs,
-                                 objPos,
-                                 primID,
+    result.f = evalMatteMaterial(mv,
                                  Ng, Ns,
                                  Ng_unflipped,
                                  T, B,
                                  viewDir,
                                  result.dir);
     result.cosT = fmaxf(0.f,dot(Ns,result.dir));
-  } else if (mat.type == dco::Material::PhysicallyBased) {
-    result = samplePhysicallyBasedMaterial(mat,
-                                           onDevice,
-                                           attribs,
-                                           objPos,
-                                           primID,
+  } else if (mv.type == dco::Material::PhysicallyBased) {
+    result = samplePhysicallyBasedMaterial(mv,
                                            Ng, Ns,
                                            Ng_unflipped,
                                            T, B,
@@ -1877,7 +1885,7 @@ LightSample sampleLight(const DeviceObjectRegistry &onDevice,
     result.dist = length(result.dir);
 
     dco::AttributeRec attribs = getAttributes(geom,
-                                              dco::createInstance(),
+                                              nullptr, // no instance
                                               samplePos,
                                               float3{}, // TODO: worldNormal
                                               float3{}, // TODO: objectPos
@@ -1946,8 +1954,11 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     const dco::Geometry &geom = onDevice.geometries[group.geoms[hr.geom_id]];
     const dco::Material &mat = onDevice.materials[group.materials[hr.geom_id]];
 
+    // Opaque: no need to evaluate attributes and samplers
+    if (mat.isOpaque() && !(passTransmissive && mat.isTransmissive())) break;
+
     dco::AttributeRec attribs = getAttributes(geom,
-                                              inst,
+                                              &inst,
                                               float3{}, // TODO: worldPos
                                               float3{}, // TODO: worldNormal
                                               float3{}, // TODO: objectPos

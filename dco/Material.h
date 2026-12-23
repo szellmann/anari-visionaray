@@ -119,6 +119,13 @@ struct Material
       asPhysicallyBased.transmission.attribute != Attribute::None ||
       validHandle(asPhysicallyBased.transmission.samplerID));
   }
+
+  VSNRAY_FUNC
+  inline bool isOpaque() const {
+    if (type == Matte) return asMatte.alphaMode == AlphaMode::Opaque;
+    if (type == PhysicallyBased) return asPhysicallyBased.alphaMode == AlphaMode::Opaque;
+    return true;
+  }
 };
 
 VSNRAY_FUNC
