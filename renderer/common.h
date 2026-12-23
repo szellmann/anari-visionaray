@@ -739,8 +739,14 @@ inline float getTransmission(const dco::Material &mat,
                              float3 objPos,
                              unsigned primID)
 {
-  if (mat.type == dco::Material::PhysicallyBased) {
-    return getF(mat.asPhysicallyBased.transmission, onDevice, attribs, objPos, primID);
+  if (mat.isTransmissive()) {
+    const float transmission = getF(
+        mat.asPhysicallyBased.transmission, onDevice, attribs, objPos, primID);
+    if (transmission <= 0.f)
+      return 0.f;
+    // metals don't transmit:
+    return transmission * (1.f - getF(
+        mat.asPhysicallyBased.metallic, onDevice, attribs, objPos, primID));
   } else {
     return 0.f;
   }
@@ -754,6 +760,25 @@ inline float getIOR(const dco::Material &mat)
   } else {
     return 1.f;
   }
+}
+
+// Absorption coefficient of the medium enclosed by the surface
+VSNRAY_FUNC
+inline float3 getAbsorption(const dco::Material &mat)
+{
+  if (mat.isTransmissive())
+    return mat.asPhysicallyBased.absorption;
+  else
+    return float3(0.f);
+}
+
+// Transmittance for an optical depth
+VSNRAY_FUNC
+inline float3 beerLambert(const float3 &tau)
+{
+  return float3(expf(-fmaxf(0.f,tau.x)),
+                expf(-fmaxf(0.f,tau.y)),
+                expf(-fmaxf(0.f,tau.z)));
 }
 
 VSNRAY_FUNC
@@ -857,6 +882,44 @@ inline float F_Schlick(float u, float f0)
   return f0 + (1.f - f0) * pow5(1.f - u);
 }
 
+// Total internal reflection at a microfacet with cosine u
+VSNRAY_FUNC
+inline bool isTIR(float u, float eta_i, float eta_t)
+{
+  return pow2(eta_i/eta_t) * fmaxf(0.f, 1.f - u*u) >= 1.f;
+}
+
+// Schlick for dielectric interfaces that can be hit from both sides; uses the
+// angle on the optically thinner side
+VSNRAY_FUNC
+inline vec3 F_Schlick(float u, vec3 f0, float eta_i, float eta_t)
+{
+  if (eta_i <= eta_t) return F_Schlick(u, f0);
+  if (isTIR(u, eta_i, eta_t)) return vec3(1.f);
+  return F_Schlick(sqrtf(1.f - pow2(eta_i/eta_t) * fmaxf(0.f, 1.f - u*u)), f0);
+}
+
+// Fresnel term for the probability of picking the specular lobe. Bounded with
+// transmission, as there might still be microfacets that refract; the
+// transmissive lobe handles total internal reflection, too
+VSNRAY_FUNC
+inline float specularLobeFresnel(
+    float NdotV, vec3 f0, float transmission, float eta_i, float eta_t)
+{
+  if (transmission <= 0.f) return rgb_to_luminance(F_Schlick(NdotV, f0));
+  return fminf(0.5f, rgb_to_luminance(F_Schlick(NdotV, f0, eta_i, eta_t)));
+}
+
+// Indices of refraction on the viewer's side (eta_i), and on the other side
+VSNRAY_FUNC
+inline void getEtas(float ior, bool entering, float &eta_i, float &eta_t)
+{
+  // the half vector is undefined if the indices match
+  if (fabsf(ior-1.f) < 1e-3f) ior = 1.001f;
+  eta_i = entering ? 1.0f : ior;
+  eta_t = entering ? ior : 1.0f;
+}
+
 VSNRAY_FUNC
 inline float F_Schlick(float u, float f0, float f90)
 {
@@ -953,11 +1016,64 @@ inline float mapRoughness(float roughness)
   return fmaxf(0.045f, roughness);
 }
 
+// Half vector for refraction (Walter et al. 2007), and the Jacobian dH/dL;
+// returns false if no microfacet refracts viewDir into lightDir
+VSNRAY_FUNC
+inline bool getRefractionHalfVector(const float3 &lightDir,
+                                    const float3 &viewDir,
+                                    const float3 &Ns,
+                                    float eta_i, float eta_t,
+                                    float3 &H,
+                                    float &VdotH,
+                                    float &jacobian)
+{
+  H = viewDir * eta_i + lightDir * eta_t;
+  float lenH = length(H);
+  if (lenH <= 1e-4f) return false;
+
+  H /= lenH;
+  if (dot(Ns,H) < 0.f) H = -H;
+
+  VdotH = dot(viewDir,H);
+  float LdotH = dot(lightDir,H);
+  if (VdotH <= 0.f || LdotH >= 0.f) return false;
+
+  float denom = eta_i * VdotH + eta_t * LdotH;
+  jacobian = (eta_t * eta_t * -LdotH) / fmaxf(1e-14f, denom * denom);
+  return true;
+}
+
+// BTDF without Fresnel and color. We don't scale radiance by the squared
+// relative IOR; that cancels out when leaving the medium again
+VSNRAY_FUNC
+inline float evalGGXTransmission(const float3 &lightDir,
+                                 const float3 &viewDir,
+                                 const float3 &Ns,
+                                 float alpha,
+                                 float eta_i, float eta_t,
+                                 float &VdotH)
+{
+  constexpr float EPS = 1e-14f;
+  float3 H;
+  float jacobian;
+  if (!getRefractionHalfVector(
+          lightDir, viewDir, Ns, eta_i, eta_t, H, VdotH, jacobian))
+    return 0.f;
+
+  const float NdotV = fmaxf(EPS,dot(Ns,viewDir));
+  const float NdotL = fmaxf(EPS,-dot(Ns,lightDir));
+  float D = D_GGX(fmaxf(EPS,dot(Ns,H)), alpha, EPS);
+  // V includes 1/(4*(n*v)*(n*l))
+  float V = V_SmithGGXCorrelated(NdotV, NdotL, alpha);
+  return 4.f * D * V * VdotH * jacobian;
+}
+
 VSNRAY_FUNC
 inline void pdfGGXVNDF(const float3 &lightDir,
                        const float3 &viewDir,
                        bool anisotropicSpecular,
                        float alpha_x, float alpha_y,
+                       float alpha, // isotropic, for the transmissive lobe
                        float eta_i, float eta_t,
                        const vec3 Ng, const vec3 Ns,
                        const vec3 Ng_unflipped,
@@ -1005,36 +1121,27 @@ inline void pdfGGXVNDF(const float3 &lightDir,
       }
 
       pdfSpec = (D*G1) / (4.f*NdotV);
+
+      // the transmissive lobe reflects on total internal reflection:
+      if (isTIR(VdotH, eta_i, eta_t)) {
+        const float alpha2 = alpha * alpha;
+        D = D_GGX(NdotH, alpha, EPS);
+        G1 = 2.f*NdotV / (NdotV+sqrtf(alpha2 + (1.f-alpha2) * NdotV * NdotV));
+        pdfTrans = (D*G1) / (4.f*NdotV);
+      }
     }
   }
 
   // calculate transmissive PDF:
   if (NdotL < 0.f) {
-    float3 H = -(viewDir * eta_i + lightDir * eta_t);
-    float lenH = length(H);
-
-    if (lenH > 1e-4f) {
-      H /= lenH;
-
-      if (dot(Ns,H) < 0.f) H = -H;
-
-      const float alpha = alpha_x; // TODO!
+    float3 H;
+    float VdotH, jacobian;
+    if (getRefractionHalfVector(
+            lightDir, viewDir, Ns, eta_i, eta_t, H, VdotH, jacobian)) {
       const float alpha2 = alpha * alpha;
-
-      float NdotH = fmaxf(EPS,dot(Ns,H));
-      float LdotH = fabsf(dot(lightDir,H));
-      float VdotH = fabsf(dot(viewDir,H));
-
-      if (VdotH > 0.f && LdotH > 0.f) {
-        float D = D_GGX(NdotH, alpha, EPS);
-        float G1 = 2.f*NdotV / (NdotV+sqrtf(alpha2 + (1.f-alpha2) * NdotV * NdotV));
-        float pdfNe = (D*G1 * VdotH) / NdotV;
-
-        float denom = (eta_i * VdotH + eta_t * LdotH);
-        float jacobian = (eta_t * eta_t * LdotH) / (denom * denom);
-
-        pdfTrans = pdfNe * jacobian;
-      }
+      float D = D_GGX(fmaxf(EPS,dot(Ns,H)), alpha, EPS);
+      float G1 = 2.f*NdotV / (NdotV+sqrtf(alpha2 + (1.f-alpha2) * NdotV * NdotV));
+      pdfTrans = (D*G1 * VdotH) / NdotV * jacobian;
     }
   }
 }
@@ -1053,13 +1160,33 @@ inline void pdfGGXVNDF(const float3 &lightDir,
   pdfGGXVNDF(lightDir,
              viewDir,
              false,
-             alpha, alpha,
+             alpha, alpha, alpha,
              eta_i, eta_t,
              Ng, Ns,
              Ng_unflipped,
              T, B,
              pdfSpec,
              pdfTrans);
+}
+
+VSNRAY_FUNC
+inline void getAnisotropicBasis(const dco::Material &mat,
+                                const DeviceObjectRegistry &onDevice,
+                                const dco::AttributeRec &attribs,
+                                float3 objPos,
+                                unsigned primID,
+                                const vec3 T, const vec3 B, const vec3 Ns,
+                                float3 &anisotropicT, float3 &anisotropicB)
+{
+  float2 direction = getUV(
+      mat.asPhysicallyBased.anisotropyDirection, onDevice, attribs, objPos, primID);
+  const float angle = getF(
+      mat.asPhysicallyBased.anisotropyRotation, onDevice, attribs, objPos, primID);
+  const float2 rotation(cosf(angle), sinf(angle));
+  direction = mat2(rotation.x, rotation.y, -rotation.y, rotation.x) * normalize(direction);
+  const mat3 TBN(T,B,Ns);
+  anisotropicT = normalize(TBN * float3(direction, 0.f));
+  anisotropicB = normalize(cross(Ns, anisotropicT));
 }
 
 VSNRAY_FUNC
@@ -1101,17 +1228,13 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
 
   const float anisotropyStrength = getF(
       mat.asPhysicallyBased.anisotropyStrength, onDevice, attribs, objPos, primID);
-  const float2 anisotropyDirection = getUV(
-      mat.asPhysicallyBased.anisotropyDirection, onDevice, attribs, objPos, primID);
-  const float anisotropyRotation = getF(
-      mat.asPhysicallyBased.anisotropyRotation, onDevice, attribs, objPos, primID);
-
   const float clearcoat = getF(
       mat.asPhysicallyBased.clearcoat, onDevice, attribs, objPos, primID);
   const float clearcoatRoughness = getF(
       mat.asPhysicallyBased.clearcoatRoughness, onDevice, attribs, objPos, primID);
 
-  const float transmission = getF(
+  // metals don't transmit:
+  const float transmission = !mat.isTransmissive() || metallic >= 1.f ? 0.f : getF(
       mat.asPhysicallyBased.transmission, onDevice, attribs, objPos, primID);
 
   const float ior = mat.asPhysicallyBased.ior;
@@ -1130,12 +1253,11 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
   const float sheenAlpha = perceptualSheenRoughness * perceptualSheenRoughness;
 
   // anisotropic basis:
-  const float2 rotation(cosf(anisotropyRotation), sinf(anisotropyRotation));
-  float2 direction = anisotropyDirection;
-  direction = mat2(rotation.x, rotation.y, -rotation.y, rotation.x) * normalize(direction);
-  const mat3 TBN(T,B,Ns);
-  const float3 anisotropicT = normalize(TBN * float3(direction, 0.f));
-  const float3 anisotropicB = normalize(cross(Ns, anisotropicT));
+  float3 anisotropicT{0.f}, anisotropicB{0.f};
+  if (anisotropyStrength > 0.f) {
+    getAnisotropicBasis(mat, onDevice, attribs, objPos, primID, T, B, Ns,
+                        anisotropicT, anisotropicB);
+  }
 
   constexpr float EPS = 1e-14f;
   const vec3 H = normalize(lightDir+viewDir);
@@ -1156,15 +1278,21 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
 
   // Fresnel
   vec3 f0 = lerp_r(vec3(pow2((1.f-ior)/(1.f+ior))), baseColor, metallic);
-  vec3 F = F_Schlick(VdotH, f0);
+  // Ng is flipped towards the viewer; opaque surfaces have no inside:
+  bool entering = transmission <= 0.f || dot(Ng_unflipped,viewDir) > 0.f;
+  float eta_i, eta_t;
+  getEtas(ior, entering, eta_i, eta_t);
+
+  vec3 F = transmission > 0.f ? F_Schlick(VdotH, f0, eta_i, eta_t)
+                              : F_Schlick(VdotH, f0);
 
   // Diffuse:
 //vec3 diffuseBRDF = (1.f-F) * diffuseColor * Fd_Lambert();
-  vec3 diffuseBRDF = (1.f-F) * diffuseColor * Fd_Burley(NdotV, NdotL, LdotH, alpha);
-
-  bool entering = dot(Ng,viewDir) > 0.f;
-  float eta_i = entering ? 1.0f : ior;
-  float eta_t = entering ? ior : 1.0f;
+  vec3 diffuseBRDF = (1.f-F) * diffuseColor * Fd_Burley(NdotV, NdotL, LdotH, alpha)
+      * (1.f-transmission);
+  // what's reflected internally doesn't reach the diffuse layer:
+  if (transmission > 0.f && eta_i > eta_t)
+    diffuseBRDF *= 1.f-F_Schlick(NdotV, f0, eta_i, eta_t);
 
   // GGX microfacet distribution
   bool anisotropicSpecular = false;
@@ -1188,22 +1316,29 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
   vec3 specularBRDF = F * D * V;
 
   // Clearcoat
-  float Dc = D_GGX(NdotH, clearcoatAlpha, EPS);
-  float Vc = V_Kelemen(LdotH, EPS);
-  float Fc = F_Schlick(LdotH, 0.04f) * clearcoat;
-  float Frc = (Dc * Vc) * Fc;
+  float Fc = 0.f, Frc = 0.f;
+  if (clearcoat > 0.f) {
+    float Dc = D_GGX(NdotH, clearcoatAlpha, EPS);
+    float Vc = V_Kelemen(LdotH, EPS);
+    Fc = F_Schlick(LdotH, 0.04f) * clearcoat;
+    Frc = (Dc * Vc) * Fc;
+  }
 
   // (Charlie) sheen
-  float sheenAlphaInv = 1.f/sheenAlpha;
-  float cos2h = NdotH * NdotH;
-  float sin2h = fmaxf(1.f - cos2h, 0.0078125f);
-  float Ds =
-      ((2.f + sheenAlphaInv) * powf(sin2h, sheenAlphaInv * 0.5f) / (constants::two_pi<float>()));
-  float Vs = 1.f / (4.f * (NdotL + NdotV - NdotL * NdotV));
-  vec3 sheenBRDF = sheenColor * Ds * Vs;
-  // estimate directional sheen albedo to attenuate the base layer
-  // (energy conservation)
-  float Es = rgb_to_luminance(sheenColor) * pow5(1-NdotV);
+  float Ds = 0.f, Es = 0.f;
+  vec3 sheenBRDF{0.f};
+  if (max_element(sheenColor) > 0.f) {
+    float sheenAlphaInv = 1.f/sheenAlpha;
+    float cos2h = NdotH * NdotH;
+    float sin2h = fmaxf(1.f - cos2h, 0.0078125f);
+    Ds = ((2.f + sheenAlphaInv) * powf(sin2h, sheenAlphaInv * 0.5f)
+        / (constants::two_pi<float>()));
+    float Vs = 1.f / (4.f * (NdotL + NdotV - NdotL * NdotV));
+    sheenBRDF = sheenColor * Ds * Vs;
+    // estimate directional sheen albedo to attenuate the base layer
+    // (energy conservation)
+    Es = rgb_to_luminance(sheenColor) * pow5(1-NdotV);
+  }
 
   if (pdf != nullptr) {
     const float fClear = clearcoat * 0.04f;
@@ -1214,13 +1349,14 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
 
     // the lobe probabilities samplePhysicallyBasedMaterial() picks lobes
     // with; they must not depend on the light direction
-    const float fSpec = rgb_to_luminance(F_Schlick(fmaxf(EPS,dot(Ns,viewDir)), f0));
+    const float fSpec = specularLobeFresnel(
+        fmaxf(EPS,dot(Ns,viewDir)), f0, transmission, eta_i, eta_t);
     const float remainingEnergy = sheenEnergy * (1.f-fSpec);
 
     float wDiff  = rgb_to_luminance(diffuseColor) * remainingEnergy * (1.f-transmission);
     float wSheen = baseEnergy * fSheen;
     float wSpec  = sheenEnergy * fSpec;
-    float wTrans = remainingEnergy * transmission;
+    float wTrans = remainingEnergy * transmission * (1.f-metallic);
     float wClear = fClear;
     float wSum   = wDiff + wSpec + wTrans + wClear + wSheen;
 
@@ -1237,7 +1373,7 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
     pdfGGXVNDF(lightDir,
                viewDir,
                anisotropicSpecular,
-               at, ab,
+               at, ab, alpha,
                eta_i, eta_t,
                Ng, Ns,
                Ng_unflipped,
@@ -1248,19 +1384,32 @@ inline vec3 evalPhysicallyBasedMaterial(const dco::Material &mat,
     float pdfClear = 0.f;
     float ceta_i = entering ? 1.0f : 1.5f;
     float ceta_t = entering ? 1.5f : 1.0f;
-    pdfGGXVNDF(lightDir,
-               viewDir,
-               clearcoatAlpha,
-               ceta_i,
-               ceta_t,
-               Ng, Ns,
-               Ng_unflipped,
-               pdfClear);
+    if (pClear > 0.f) {
+      pdfGGXVNDF(lightDir,
+                 viewDir,
+                 clearcoatAlpha,
+                 ceta_i,
+                 ceta_t,
+                 Ng, Ns,
+                 Ng_unflipped,
+                 pdfClear);
+    }
 
-    float pdfSheen = Ds / (4.f * VdotH);
+    float pdfSheen = dot(Ns,lightDir) > 0.f ? Ds / (4.f * VdotH) : 0.f;
 
     *pdf = pDiff*pdfDiff + pSpec*pdfSpec + pTrans*pdfTrans + pClear*pdfClear
                 + pSheen*pdfSheen;
+  }
+
+  // light from the other side only gets here through the transmissive lobe:
+  if (transmission > 0.f && dot(Ns,lightDir) < 0.f) {
+    float VdotHt = 0.f;
+    float btdf = evalGGXTransmission(
+        lightDir, viewDir, Ns, alpha, eta_i, eta_t, VdotHt);
+    vec3 Ft = F_Schlick(VdotHt, f0, eta_i, eta_t);
+    float Fct = F_Schlick(NdotV, 0.04f) * clearcoat;
+    return (1.f-Ft) * baseColor * (transmission * (1.f-metallic) * btdf
+        * (1.f-Es) * (1.f-Fct));
   }
 
   // outer layer: clear coat reflects Frc, transmits (1-Fc) into the
@@ -1323,6 +1472,7 @@ struct BSDFSample
   float pdf;
   float cosT;
   bool isSpecular;
+  bool isTransmissive; // light can pass through the surface
 };
 
 // Heitz 2018: Sampling the GGX Distribution of Visible Normals
@@ -1372,17 +1522,13 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
 
   const float anisotropyStrength = getF(
       mat.asPhysicallyBased.anisotropyStrength, onDevice, attribs, objPos, primID);
-  const float2 anisotropyDirection = getUV(
-      mat.asPhysicallyBased.anisotropyDirection, onDevice, attribs, objPos, primID);
-  const float anisotropyRotation = getF(
-      mat.asPhysicallyBased.anisotropyRotation, onDevice, attribs, objPos, primID);
-
   const float clearcoat = getF(
       mat.asPhysicallyBased.clearcoat, onDevice, attribs, objPos, primID);
   const float clearcoatRoughness = getF(
       mat.asPhysicallyBased.clearcoatRoughness, onDevice, attribs, objPos, primID);
 
-  const float transmission = getF(
+  // metals don't transmit:
+  const float transmission = !mat.isTransmissive() || metallic >= 1.f ? 0.f : getF(
       mat.asPhysicallyBased.transmission, onDevice, attribs, objPos, primID);
 
   const float ior = mat.asPhysicallyBased.ior;
@@ -1401,12 +1547,11 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   const float sheenAlpha = perceptualSheenRoughness * perceptualSheenRoughness;
 
   // anisotropic basis:
-  const float2 rotation(cosf(anisotropyRotation), sinf(anisotropyRotation));
-  float2 direction = anisotropyDirection;
-  direction = mat2(rotation.x, rotation.y, -rotation.y, rotation.x) * normalize(direction);
-  const mat3 TBN(T,B,Ns);
-  const float3 anisotropicT = normalize(TBN * float3(direction, 0.f));
-  const float3 anisotropicB = normalize(cross(Ns, anisotropicT));
+  float3 anisotropicT{0.f}, anisotropicB{0.f};
+  if (anisotropyStrength > 0.f) {
+    getAnisotropicBasis(mat, onDevice, attribs, objPos, primID, T, B, Ns,
+                        anisotropicT, anisotropicB);
+  }
 
   constexpr float EPS = 1e-14f;
   const float NdotV = fmaxf(EPS,dot(Ns,viewDir));
@@ -1420,7 +1565,11 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
 
   // Fresnel
   vec3 f0 = lerp_r(vec3(pow2((1.f-ior)/(1.f+ior))), baseColor, metallic);
-  vec3 F = F_Schlick(NdotV, f0);
+
+  // Ng is flipped towards the viewer; opaque surfaces have no inside:
+  bool entering = transmission <= 0.f || dot(Ng_unflipped,viewDir) > 0.f;
+  float eta_i, eta_t;
+  getEtas(ior, entering, eta_i, eta_t);
 
   BSDFSample result;
 
@@ -1430,13 +1579,13 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   const float fSheen = rgb_to_luminance(sheenColor);
   const float sheenEnergy = baseEnergy * (1.f-fSheen);
 
-  const float fSpec = rgb_to_luminance(F);
+  const float fSpec = specularLobeFresnel(NdotV, f0, transmission, eta_i, eta_t);
   const float remainingEnergy = sheenEnergy * (1.f-fSpec);
 
   float wDiff  = rgb_to_luminance(diffuseColor) * remainingEnergy * (1.f-transmission);
   float wSheen = baseEnergy * fSheen;
   float wSpec  = sheenEnergy * fSpec;
-  float wTrans = remainingEnergy * transmission;
+  float wTrans = remainingEnergy * transmission * (1.f-metallic);
   float wClear = fClear;
   float wSum   = wDiff + wSpec + wTrans + wClear + wSheen;
 
@@ -1458,12 +1607,6 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   mat3 basis(u,v,w);
   float3 V = transpose(basis)*viewDir;
 
-  bool entering = dot(Ng,viewDir) > 0.f;
-  float eta_i = entering ? 1.0f : ior;
-  float eta_t = entering ? ior : 1.0f;
-
-  float eta = entering ? 1.f/ior : ior;
-
   bool anisotropicSpecular = false;
   float at = alpha, ab = alpha;
   if (anisotropyStrength > 0.f && length(anisotropicT) > EPS
@@ -1475,6 +1618,8 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   }
 
   result.isSpecular = false;
+  result.isTransmissive = transmission > 0.f;
+  bool refracted = false;
   float pdfSheen = 0.f;
   if (lobe < pDiff) {
     auto sp = cosine_sample_hemisphere(rnd(),rnd());
@@ -1487,8 +1632,9 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   } else if (lobe < pDiff + pSpec + pTrans) {
     float3 Ne = sampleGGXVNDF(V,alpha,alpha,rnd(),rnd());
     if (dot(V,Ne) < 0.f) Ne = -Ne;
-    result.dir = refract(viewDir,basis*Ne,eta_t/eta_i);
-    if (length(result.dir) < 1e-4f) { // TIR
+    result.dir = refract(viewDir,basis*Ne,eta_i/eta_t);
+    refracted = length(result.dir) >= 1e-4f;
+    if (!refracted) { // TIR
       result.dir = reflect(viewDir,basis*Ne);
     }
   } else if (lobe < pDiff + pSpec + pTrans + pSheen) {
@@ -1524,7 +1670,7 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   pdfGGXVNDF(result.dir,
              viewDir,
              anisotropicSpecular,
-             at, ab,
+             at, ab, alpha,
              eta_i, eta_t,
              Ng, Ns,
              Ng_unflipped,
@@ -1535,14 +1681,16 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
   float pdfClear = 0.f;
   float ceta_i = entering ? 1.0f : 1.5f;
   float ceta_t = entering ? 1.5f : 1.0f;
-  pdfGGXVNDF(result.dir,
-             viewDir,
-             clearcoatAlpha,
-             ceta_i,
-             ceta_t,
-             Ng, Ns,
-             Ng_unflipped,
-             pdfClear);
+  if (pClear > 0.f) {
+    pdfGGXVNDF(result.dir,
+               viewDir,
+               clearcoatAlpha,
+               ceta_i,
+               ceta_t,
+               Ng, Ns,
+               Ng_unflipped,
+               pdfClear);
+  }
 
   result.pdf = pDiff*pdfDiff + pSpec*pdfSpec + pTrans*pdfTrans + pClear*pdfClear
                 + pSheen*pdfSheen;
@@ -1557,7 +1705,14 @@ inline BSDFSample samplePhysicallyBasedMaterial(const dco::Material &mat,
                                          T, B,
                                          viewDir, result.dir);
 
-  result.cosT = fmaxf(0.f,dot(Ns,result.dir));
+  if (result.isTransmissive) {
+    const float NdotL = dot(Ns,result.dir);
+    result.cosT = fabsf(NdotL);
+    // reflected below, or refracted above the surface:
+    if (refracted != (NdotL < 0.f)) result.pdf = 0.f;
+  } else {
+    result.cosT = fmaxf(0.f,dot(Ns,result.dir));
+  }
 
   return result;
 }
@@ -1576,6 +1731,7 @@ inline BSDFSample sampleMaterial(const dco::Material &mat,
 {
   BSDFSample result;
   result.isSpecular = false;
+  result.isTransmissive = false;
   if (mat.type == dco::Material::Matte) {
     auto w = faceforward(Ns, viewDir, Ng);
     auto v = fabsf(w.x) > fabsf(w.y) ? normalize(vec3(-w.z,0.f,w.x))
@@ -1767,12 +1923,19 @@ VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     Ray ray, const DeviceObjectRegistry &onDevice,
     Random &rng, unsigned worldID,
-    bool shadow)
+    bool shadow,
+    bool passTransmissive,
+    float3 &transmittance)
 {
   // Shadow rays stop at the first hit they find, which need not be the
   // closest. That's only correct for opaque hits: skipping a transparent one
   // would skip the surfaces before it, too.
   bool anyHit = shadow;
+  // Optical depth of the media the ray passes through; adds the distance to
+  // where it leaves, subtracts the distance to where it enters, so also works
+  // if it starts inside
+  float3 tau{0.f};
+  const float tstart = ray.tmin;
   auto hr = intersectSurfaces(ray, onDevice.TLSs[worldID], anyHit);
   while (EvalOpacity) {
     if (!hr.hit) break;
@@ -1795,7 +1958,20 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     float opacity
         = getOpacity(mat, onDevice, attribs, hr.isect_pos, hr.prim_id);
 
-    if (anyHit && opacity < 1.f) {
+    // Let light through transmissive surfaces, without refracting it:
+    float3 surfaceTr{0.f};
+    if (passTransmissive && mat.isTransmissive()) {
+      float transmission
+          = getTransmission(mat, onDevice, attribs, hr.isect_pos, hr.prim_id);
+      if (transmission > 0.f) {
+        const float ior = getIOR(mat);
+        surfaceTr = getColor(mat, onDevice, attribs, hr.isect_pos, hr.prim_id).xyz()
+            * (transmission * (1.f - pow2((1.f-ior)/(1.f+ior))));
+      }
+    }
+    const bool passes = max_element(surfaceTr) > 0.f;
+
+    if (anyHit && (opacity < 1.f || passes)) {
       // Transparent: trace again, now for the closest hit
       anyHit = false;
       hr = intersectSurfaces(ray, onDevice.TLSs[worldID], anyHit);
@@ -1803,7 +1979,18 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     }
 
     float r = rng();
-    if (r > opacity) {
+    if (r > opacity || passes) {
+      if (r <= opacity) transmittance *= surfaceTr;
+      if (passes) {
+        const float3 absorption = getAbsorption(mat);
+        if (max_element(absorption) > 0.f) {
+          float3 gn{0.f}, sn{0.f};
+          getNormals(geom, hr.prim_id, hr.isect_pos, uv, gn, sn);
+          gn = getNormalTransform(inst, ray) * gn;
+          const float dist = (hr.t - tstart) * length(ray.dir);
+          tau += absorption * (dot(gn,ray.dir) > 0.f ? dist : -dist);
+        }
+      }
       const float3 hitPos = ray.ori + hr.t * ray.dir;
       const float eps = epsilonFrom(hitPos, ray.dir, hr.t);
       ray.tmin = hr.t + eps;
@@ -1812,6 +1999,7 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
       break;
     }
   }
+  if (max_element(tau) > 0.f) transmittance *= beerLambert(tau);
   return hr;
 }
 
@@ -1915,12 +2103,16 @@ struct HitRec
   { return type != None; }
 };
 
+// With passTransmissive, transmissive surfaces don't count as hits but
+// attenuate transmittance
 VSNRAY_FUNC
 inline HitRec intersectAll(
     const Ray &ray, unsigned worldID,  const DeviceObjectRegistry &onDevice,
-    Random &rng, unsigned bounceID, bool shadow)
+    Random &rng, unsigned bounceID, bool shadow,
+    bool passTransmissive, float3 &transmittance)
 {
-  auto surface = intersectSurfaces<1>(ray, onDevice, rng, worldID, shadow);
+  auto surface = intersectSurfaces<1>(
+      ray, onDevice, rng, worldID, shadow, passTransmissive, transmittance);
   auto light   = intersectLights(ray, worldID, onDevice, bounceID/*, shadow*/);
   auto volume  = sampleFreeFlightDistanceAllVolumes(ray, worldID, onDevice, rng/*, shadow*/);
 

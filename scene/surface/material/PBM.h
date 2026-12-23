@@ -3,6 +3,9 @@
 
 #pragma once
 
+// std
+#include <cmath>
+// ours
 #include "Material.h"
 
 namespace visionaray {
@@ -40,6 +43,9 @@ struct PBM : public Material
   } m_anisotropyDirection;
 
   float m_ior{1.5f};
+
+  float m_attenuationDistance{INFINITY};
+  float3 m_attenuationColor{1.f, 1.f, 1.f};
 
   struct {
     helium::IntrusivePtr<Sampler> sampler;

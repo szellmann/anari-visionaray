@@ -98,6 +98,7 @@ struct Material
       MaterialParamF clearcoat;
       MaterialParamF clearcoatRoughness;
       float ior;
+      float3 absorption; // coefficient, from attenuationColor/Distance
       MaterialParamRGB sheenColor;
       MaterialParamF sheenRoughness;
     } asPhysicallyBased;
@@ -108,6 +109,15 @@ struct Material
     return type == PhysicallyBased && (
       rgb_to_luminance(asPhysicallyBased.emissive.rgb) > FLT_MIN ||
       validHandle(asPhysicallyBased.emissive.samplerID));
+  }
+
+  // cheap test, w/o evaluating samplers and attributes
+  VSNRAY_FUNC
+  inline bool isTransmissive() const {
+    return type == PhysicallyBased && (
+      asPhysicallyBased.transmission.f > 0.f ||
+      asPhysicallyBased.transmission.attribute != Attribute::None ||
+      validHandle(asPhysicallyBased.transmission.samplerID));
   }
 };
 

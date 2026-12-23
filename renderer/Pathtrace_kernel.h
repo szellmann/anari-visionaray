@@ -27,6 +27,8 @@ struct ShadeState
   LightSample lightSample{};
   float misWeightBSDF{1.f};
   float misWeightNEE{0.f};
+  bool shadowPassesGlass{false}; // shadow ray ignores transmissive surfaces
+  bool scattered{false}; // path had a vertex that wasn't transmissive
   struct {
     RayType rayType{None};
     Ray ray;
@@ -54,7 +56,13 @@ VSNRAY_FUNC inline void prepareNextRay(ShadeState &shadeState,
 
   next.rayType = Type;
   const float eps = epsilonFrom(hitPos, ray.dir, length(ray.ori-hitPos));
-  next.ray.ori = hitPos + gn * eps;
+  // continue on the other side of the surface if the ray passes through:
+  float side = 1.f;
+  if constexpr (Type != AO) {
+    const float3 dir = Type == Shadow ? lightSample.dir : bsdfSample.dir;
+    if (bsdfSample.isTransmissive && dot(sn,dir) < 0.f) side = -1.f;
+  }
+  next.ray.ori = hitPos + gn * (side * eps);
 
   if constexpr (Type == Shadow) {
     float3 lightDir = lightSample.dir;
@@ -118,7 +126,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
     const HitRec &hitRec,
     ShadeState &shadeState,
     PixelSample &result,
-    unsigned bounceID)
+    unsigned bounceID,
+    float3 &transmittance)
 {
   auto &baseColor = shadeState.baseColor;
   auto &shadedColor = shadeState.shadedColor;
@@ -148,6 +157,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
     emission = float3{0.f};
     visibility.light = 1.f;
     visibility.ao = 1.f;
+    shadeState.shadowPassesGlass = false;
     aoSamples = 0;
     aoWeights = 0.f;
     aoCount = 0.f;
@@ -188,6 +198,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
     dco::AttributeRec attribs = {};
 
     float4 color{1.f};
+    float transmission{0.f};
     float3 gn_unflipped{0.f};
     float3 tng{0.f}, btng{0.f};
     float3 viewDir = -normalize(ray.dir);
@@ -249,6 +260,15 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
                               uv);
 
       color = getColor(mat, onDevice, attribs, hitRec.localHitPos, hitRec.primID);
+
+      transmission = getTransmission(
+          mat, onDevice, attribs, hitRec.localHitPos, hitRec.primID);
+
+      // Hit from the inside? Then the ray traveled through the medium:
+      if (transmission > 0.f && dot(gn_unflipped,viewDir) < 0.f) {
+        const float dist = (hitRec.t - ray.tmin) * length(ray.dir);
+        transmittance *= beerLambert(getAbsorption(mat) * dist);
+      }
 
       float4 tangent = getTangent(geom, hitRec.primID, hitRec.localHitPos, uv);
       if (length(sn) > 0.f && length(tangent.xyz()) > 0.f) {
@@ -320,7 +340,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
 
     if (rendererState.renderMode == RenderMode::Default) {
       vec3 lightDir = normalize(lightSample.dir);
-      const float NdotL = length(sn) > 1e-4f ? fmaxf(0.f,dot(sn,lightDir)) : 1.f;
+      float NdotL = length(sn) > 1e-4f ? fmaxf(0.f,dot(sn,lightDir)) : 1.f;
+      if (transmission > 0.f) NdotL = fabsf(dot(sn,lightDir));
 
       float bsdfPDF = 0.f;
 
@@ -355,6 +376,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
         bsdfSample.pdf = 1.f;//over 4 PI (cancels)
         bsdfSample.cosT = 1.f;
         bsdfSample.isSpecular = false;
+        bsdfSample.isTransmissive = false;
       } else {
         bsdfSample = sampleMaterial(mat,
                                     onDevice,
@@ -378,8 +400,17 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
         else {
           // sampled a delta light source:
           misWeightNEE = 1.f;
+
+          // Bounces can't hit these, so their light reaches surfaces behind
+          // glass through the shadow rays. Don't count it a second time when
+          // the path gets to the glass:
+          if (transmission <= 0.f)
+            shadeState.shadowPassesGlass = true;
+          else if (shadeState.scattered && dot(sn,lightDir) < 0.f)
+            misWeightNEE = 0.f;
         }
       }
+      if (transmission <= 0.f) shadeState.scattered = true;
     }
     else if (rendererState.renderMode == RenderMode::PrimitiveId)
       shadedColor = randomColor(result.primId).xyz();
@@ -417,7 +448,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       shadedColor = attribs.color.xyz();
 
     if (rendererState.renderMode == RenderMode::Default)
-      baseColor = color.xyz();
+      baseColor = color.xyz() * (1.f-transmission); // for ambient light
     else
       baseColor = shadedColor;
   }
@@ -548,10 +579,21 @@ inline void renderPixelPathtrace(int x, int y,
       RayType rayType = Radiance;
       float3 throughput{1.f};
       float3 intensity{0.f};
+      float alpha{1.f};
+      bool seeThrough{true}; // only transmissive surfaces so far
       for (unsigned passID=0, bounceID=0;true;++passID) {
         ray = clipRay(ray, rendererState.clipPlanes, rendererState.numClipPlanes);
         bool shadow = rayType == Shadow || rayType == AO;
-        HitRec hitRec = intersectAll(ray, worldID, onDevice, rng, bounceID, shadow);
+        float3 transmittance{1.f};
+        HitRec hitRec = intersectAll(ray, worldID, onDevice, rng, bounceID, shadow,
+            rayType == Shadow && shadeState.shadowPassesGlass, transmittance);
+
+        // The background is visible through transmissive surfaces:
+        if (rayType == Radiance && bounceID > 0 && seeThrough && !hitRec.hit()) {
+          intensity += throughput * ps.color.xyz();
+          alpha -= rgb_to_luminance(throughput) * (1.f-ps.color.w);
+        }
+
         // 1. radiance
         // 2. shadow (optional)
         // 3. AO (optional)
@@ -559,7 +601,12 @@ inline void renderPixelPathtrace(int x, int y,
               rendererState,
               hitRec,
               shadeState,
-              ps, bounceID);
+              ps, bounceID, transmittance);
+
+        if (rayType == Shadow)
+          shadeState.shadedColor *= transmittance;
+        else if (rayType == Radiance)
+          throughput *= transmittance;
 
         if (passID == 0 && bounceID == 0) {
           firstHit = hitRec;
@@ -567,6 +614,13 @@ inline void renderPixelPathtrace(int x, int y,
 
         ray = shadeState.next.ray;
         rayType = shadeState.next.rayType;
+
+        // The path has to enter through the first surface; mirror reflections
+        // don't show the background
+        if (rayType == Radiance) {
+          seeThrough = seeThrough && shadeState.bsdfSample.isTransmissive
+              && (bounceID > 0 || dot(shadeState.sn,ray.dir) < 0.f);
+        }
 
         if (rayType == Miss || rayType == Radiance) {
           float3 direct = (shadeState.shadedColor * shadeState.visibility.light);
@@ -603,7 +657,7 @@ inline void renderPixelPathtrace(int x, int y,
 
       if (firstHit.hit()) {
         if (firstHit.type != HitRec::Light) {
-          ps.color = float4(intensity,1.f);
+          ps.color = float4(intensity,alpha);
         } else {
           // if we hit an invisible light with a primary ray we render
           // the background color:
