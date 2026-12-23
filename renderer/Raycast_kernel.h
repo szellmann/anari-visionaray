@@ -201,6 +201,10 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
                              color,
                              alpha);
     } else if (vol.field.type == dco::SpatialField::Unstructured) {
+#if defined(FAKE_OWL_DEVICE_IR) && defined(__wasm32__)
+      // Not on fakeOwl's WebGPU backend (yet): element marching traverses
+      // a visionaray BVH4, which needs a SIMD ISA device code there lacks
+#else
       // Unstructured volumes: element marching
       elementMarchVolume<0>(ss,
                             onDevice,
@@ -213,6 +217,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
                             rendererState.volumeSamplingRateInv,
                             color,
                             alpha);
+#endif
     } else if (vol.gradientShading) {
       // All other field types, gradient shading on:
       rayMarchVolume<1>(ss,
