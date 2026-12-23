@@ -16,6 +16,7 @@
 #include "array/Array1D.h"
 #include "array/Array2D.h"
 #include "array/Array3D.h"
+#include "DeviceTexture.h"
 
 namespace visionaray {
 
@@ -69,6 +70,8 @@ template <unsigned Dim>
 using ImageSamplerTexture = cuda_texture<vector<4, unorm<8>>, Dim>;
 #elif defined(WITH_HIP)
 using ImageSamplerTexture = hip_texture<vector<4, unorm<8>>, Dim>;
+#elif defined(WITH_OWL)
+using ImageSamplerTexture = DeviceTexture<vector<4, unorm<8>>, Dim>;
 #else
 using ImageSamplerTexture = texture<vector<4, unorm<8>>, Dim>;
 #endif
@@ -121,7 +124,7 @@ inline std::shared_ptr<ImageSamplerTexture<Dim>> imageSamplerTexture(
   for (unsigned i = 0; i < Dim; ++i)
     tex.set_address_mode(i, wrapModes[i]);
 
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_CUDA) || defined(WITH_HIP) || defined(WITH_OWL)
   auto shared = std::make_shared<ImageSamplerTexture<Dim>>(tex);
 #else
   auto shared = std::make_shared<ImageSamplerTexture<Dim>>(std::move(tex));

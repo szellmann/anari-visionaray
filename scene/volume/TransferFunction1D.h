@@ -7,6 +7,7 @@
 #include "Volume.h"
 #include "array/Array1D.h"
 #include "spatial_field/SpatialField.h"
+#include "DeviceTexture.h"
 
 namespace visionaray {
 
@@ -44,6 +45,8 @@ struct TransferFunction1D : public Volume
   cuda_texture<float4, 1> transFuncTexture;
 #elif defined(WITH_HIP)
   hip_texture<float4, 1> transFuncTexture;
+#elif defined(WITH_OWL)
+  DeviceTexture<float4, 1> transFuncTexture;
 #else
   texture<float4, 1> transFuncTexture;
 #endif

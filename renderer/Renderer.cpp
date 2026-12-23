@@ -129,7 +129,7 @@ void Renderer::finalize()
   memset(&vrend.rendererState.bgImage, 0, sizeof(vrend.rendererState.bgImage));
 
   if (m_bgImage) {
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_CUDA) || defined(WITH_HIP) || defined(WITH_OWL)
     texture<vector<4, unorm<8>>, 2> tex(m_bgImage->size().x, m_bgImage->size().y);
 #else
     m_bgTexture
@@ -152,6 +152,8 @@ void Renderer::finalize()
     m_bgTexture = cuda_texture<vector<4, unorm<8>>, 2>(tex);
 #elif defined(WITH_HIP)
     m_bgTexture = hip_texture<vector<4, unorm<8>>, 2>(tex);
+#elif defined(WITH_OWL)
+    m_bgTexture = DeviceTexture<vector<4, unorm<8>>, 2>(tex);
 #endif
 
 #ifdef WITH_CUDA

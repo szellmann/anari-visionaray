@@ -7,6 +7,7 @@
 #include "array/Array2D.h"
 #include "common.h"
 #include "DeviceArray.h"
+#include "DeviceTexture.h"
 #include "Light.h"
 
 namespace visionaray {
@@ -29,6 +30,8 @@ struct HDRI : public Light
   cuda_texture<float4, 2> m_radianceTexture;
 #elif defined(WITH_HIP)
   hip_texture<float4, 2> m_radianceTexture;
+#elif defined(WITH_OWL)
+  DeviceTexture<float4, 2> m_radianceTexture;
 #else
   texture<float4, 2> m_radianceTexture;
 #endif

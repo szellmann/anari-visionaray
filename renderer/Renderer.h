@@ -4,6 +4,7 @@
 #pragma once
 
 #include "DeviceArray.h"
+#include "DeviceTexture.h"
 #include "Object.h"
 #include "array/Array1D.h"
 #include "array/Array2D.h"
@@ -77,6 +78,8 @@ struct Renderer : public Object
   cuda_texture<vector<4, unorm<8>>, 2> m_bgTexture;
 #elif defined(WITH_HIP)
   hip_texture<vector<4, unorm<8>>, 2> m_bgTexture;
+#elif defined(WITH_OWL)
+  DeviceTexture<vector<4, unorm<8>>, 2> m_bgTexture;
 #else
   texture<vector<4, unorm<8>>, 2> m_bgTexture;
 #endif

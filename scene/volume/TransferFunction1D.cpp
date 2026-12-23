@@ -112,7 +112,7 @@ void TransferFunction1D::finalize()
 
     tf[i] = color;
   }
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_CUDA) || defined(WITH_HIP) || defined(WITH_OWL)
   texture<float4, 1> tex(tf.size());
 #else
   transFuncTexture = texture<float4, 1>(tf.size());
@@ -144,6 +144,9 @@ void TransferFunction1D::finalize()
 #elif defined(WITH_HIP)
   transFuncTexture = hip_texture<float4, 1>(tex);
   vvol.asTransferFunction1D.sampler = hip_texture_ref<float4, 1>(transFuncTexture);
+#elif defined(WITH_OWL)
+  transFuncTexture = DeviceTexture<float4, 1>(tex);
+  vvol.asTransferFunction1D.sampler = texture_ref<float4, 1>(transFuncTexture);
 #else
   vvol.asTransferFunction1D.sampler = texture_ref<float4, 1>(transFuncTexture);
 #endif

@@ -6,6 +6,7 @@
 // ours
 #include "SpatialField.h"
 #include "array/Array3D.h"
+#include "DeviceTexture.h"
 
 namespace visionaray {
 
@@ -37,6 +38,8 @@ struct StructuredRegularField : public SpatialField
   cuda_texture<float, 3> m_dataTexture;
 #elif defined(WITH_HIP)
   hip_texture<float, 3> m_dataTexture;
+#elif defined(WITH_OWL)
+  DeviceTexture<float, 3> m_dataTexture;
 #else
   texture<float, 3> m_dataTexture;
 #endif

@@ -124,7 +124,7 @@ void HDRI::finalize()
                             // (no support for float3 textures!)
   makeRGBA(m_radiance->data(), 3, width, height, rgba);
 
-#if defined(WITH_CUDA) || defined(WITH_HIP)
+#if defined(WITH_CUDA) || defined(WITH_HIP) || defined(WITH_OWL)
   texture<float4, 2> tex(width, height);
 #else
   m_radianceTexture = texture<float4, 2>(width, height);
@@ -138,6 +138,8 @@ void HDRI::finalize()
   m_radianceTexture = cuda_texture<float4, 2>(tex);
 #elif defined(WITH_HIP)
   m_radianceTexture = hip_texture<float4, 2>(tex);
+#elif defined(WITH_OWL)
+  m_radianceTexture = DeviceTexture<float4, 2>(tex);
 #endif
 
 #ifdef WITH_CUDA
