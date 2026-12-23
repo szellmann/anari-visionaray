@@ -179,7 +179,9 @@ struct Frame
       s.color = taa.currBuffer[idx];
     } else if (stochasticRendering) {
       float alpha = 1.f / (accumID+1);
-      accumBuffer[idx] = (1-alpha)*accumBuffer[idx] + alpha*s.color;
+      // Don't blend with the old value on reset, it might be NaN
+      accumBuffer[idx] = accumID == 0
+          ? s.color : (1-alpha)*accumBuffer[idx] + alpha*s.color;
       s.color = accumBuffer[idx];
     }
 

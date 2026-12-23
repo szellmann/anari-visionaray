@@ -1545,7 +1545,7 @@ inline float3 sampleGGXVNDF(float3 viewDir, // in local coordinates (0,0,1)
   float s = 0.5f * (1.f + Vh.z);
   t2 = (1.f-s) * sqrtf(fmaxf(0.f,1.f-t1*t1)) + s * t2;
   // reprojection onto hemisphere
-  float3 Nh = t1*T1 + t2*T2 + sqrtf(1.f-t1*t1-t2*t2) * Vh;
+  float3 Nh = t1*T1 + t2*T2 + sqrtf(fmaxf(0.f,1.f-t1*t1-t2*t2)) * Vh;
   // transforming the normal back to the ellipsoid configuration
   float3 Ne = normalize(float3(Nh.x*alpha_x,Nh.y*alpha_y,fmaxf(0.f,Nh.z)));
   return Ne;
