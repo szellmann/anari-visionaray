@@ -356,7 +356,7 @@ inline vec4 getTangent(
 }
 
 VSNRAY_FUNC
-#ifdef __CUDACC__
+#if defined(__CUDACC__) || (defined(FAKE_OWL_DEVICE_IR) && defined(__wasm32__))
 static __noinline__
 #else
 inline

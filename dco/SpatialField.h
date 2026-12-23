@@ -475,7 +475,7 @@ inline SpatialField createSpatialField()
 }
 
 VSNRAY_FUNC
-#ifdef __CUDACC__
+#if defined(__CUDACC__) || (defined(FAKE_OWL_DEVICE_IR) && defined(__wasm32__))
 // This fixes a crash with CUDA 13.3 and driver 610.57.04 where the
 // kernel reports "illegal memory access" even though this function
 // never even gets executed:
