@@ -77,6 +77,12 @@ void PBM::commitParameters()
   m_ior = 1.5f;
   getParam("ior", ANARI_FLOAT32, &m_ior);
 
+  m_attenuationDistance = INFINITY;
+  getParam("attenuationDistance", ANARI_FLOAT32, &m_attenuationDistance);
+
+  m_attenuationColor = float3(1.f, 1.f, 1.f);
+  getParam("attenuationColor", ANARI_FLOAT32_VEC3, &m_attenuationColor);
+
   m_sheenColor.value = float3(0.f, 0.f, 0.f);
   getParam("sheenColor", ANARI_FLOAT32_VEC3, &m_sheenColor.value);
   m_sheenColor.sampler = getParamObject<Sampler>("sheenColor");
@@ -204,6 +210,16 @@ void PBM::finalize()
   }
 
   vmat.asPhysicallyBased.ior = m_ior;
+
+  // Beer-Lambert: white light turns into attenuationColor after traveling
+  // attenuationDistance through the medium
+  vmat.asPhysicallyBased.absorption = float3(0.f);
+  if (m_attenuationDistance > 0.f && std::isfinite(m_attenuationDistance)) {
+    for (int i=0; i<3; ++i) {
+      float c = clamp(m_attenuationColor[i], 1e-6f, 1.f);
+      vmat.asPhysicallyBased.absorption[i] = -logf(c) / m_attenuationDistance;
+    }
+  }
 
   vmat.asPhysicallyBased.sheenColor.rgb = m_sheenColor.value;
   vmat.asPhysicallyBased.sheenColor.attribute = m_sheenColor.attribute;
