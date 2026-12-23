@@ -53,7 +53,8 @@ void Image1D::finalize()
 
 void Image1D::updateImageData()
 {
-  vimage = imageSamplerTexture<1>(m_image, m_linearFilter, {m_wrapMode});
+  vimage = imageSamplerTexture<1>(m_image, m_linearFilter, {m_wrapMode},
+      deviceState()->syncContext);
   if (!vimage) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "unsupported element type Image1D sampler: %s",

@@ -25,8 +25,8 @@ struct BlockStructuredField : public SpatialField
 
  private:
 
-  HostDeviceArray<dco::Block> m_blocks;
-  HostDeviceArray<float> m_scalars;
+  HostDeviceArray<dco::Block> m_blocks{deviceState()};
+  HostDeviceArray<float> m_scalars{deviceState()};
   // sampling accel
   DeviceBVH<dco::Block> m_samplingBVH;
 

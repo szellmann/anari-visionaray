@@ -231,9 +231,9 @@ struct DeviceBVH
   void rebuildDeviceCWBVH();
 #ifdef WITH_OWL
   void rebuildDeviceOwlAccel();
-  void buildOwl(dco::OwlGeomRef &ref);
-  void buildOwl(dco::OwlBLASRef &ref);
-  void buildOwl(dco::OwlTLASRef &ref);
+  void buildOwl(dco::OwlGeomRef &ref, const P *hostPrimitives);
+  void buildOwl(dco::OwlBLASRef &ref, const P *hostPrimitives);
+  void buildOwl(dco::OwlTLASRef &ref, const P *hostPrimitives);
   void releaseOwl();
 #endif
 
@@ -695,17 +695,18 @@ void DeviceBVH<P>::rebuildDeviceOwlAccel() {
   m_owlAccel = {};
   m_owlTraversable = {};
 
-  // the primitives are in device memory that is accessible on the host
-  // (see DeviceArray)
+  const std::vector<P> hostPrimitives = hostCopy(m_primitives,
+      m_numPrimitives, deviceState()->syncContext);
+
   m_owlBounds.invalidate();
-  for (unsigned i = 0; i < m_numPrimitives; ++i) {
-    aabb bounds = get_bounds(m_primitives[i]);
+  for (const P &prim : hostPrimitives) {
+    aabb bounds = get_bounds(prim);
     if (bounds.valid())
       m_owlBounds.insert(bounds);
   }
 
   if (m_numPrimitives > 0) {
-    buildOwl(m_owlAccel);
+    buildOwl(m_owlAccel, hostPrimitives.data());
   }
 
   m_deviceRebuild.OWL = newTimeStamp();
@@ -713,7 +714,7 @@ void DeviceBVH<P>::rebuildDeviceOwlAccel() {
 
 // Geometry level: the data of the OWLGeoms the groups create for BLSs
 template<typename P>
-void DeviceBVH<P>::buildOwl(dco::OwlGeomRef &ref) {
+void DeviceBVH<P>::buildOwl(dco::OwlGeomRef &ref, const P *hostPrimitives) {
   ref.prims = m_primitives;
   ref.numPrims = m_numPrimitives;
   ref.bounds = m_owlBounds;
@@ -721,15 +722,19 @@ void DeviceBVH<P>::buildOwl(dco::OwlGeomRef &ref) {
   if constexpr (std::is_same<P, basic_triangle<3,float>>::value) {
     m_owlVertices = DeviceArray<vec3f>(m_numPrimitives * 3);
     m_owlIndices = DeviceArray<vec3i>(m_numPrimitives);
-    vec3f *vertices = m_owlVertices.data();
-    vec3i *indices = m_owlIndices.data();
+    std::vector<vec3f> vertices(m_owlVertices.size());
+    std::vector<vec3i> indices(m_owlIndices.size());
     for (unsigned i = 0; i < m_numPrimitives; ++i) {
-      const P &tri = m_primitives[i];
+      const P &tri = hostPrimitives[i];
       vertices[i * 3] = tri.v1;
       vertices[i * 3 + 1] = tri.v1 + tri.e1;
       vertices[i * 3 + 2] = tri.v1 + tri.e2;
       indices[i] = vec3i(i * 3, i * 3 + 1, i * 3 + 2);
     }
+    deviceMemcpy(m_owlVertices.data(), vertices.data(), vertices.size() * sizeof(vec3f),
+                 deviceState()->syncContext);
+    deviceMemcpy(m_owlIndices.data(), indices.data(), indices.size() * sizeof(vec3i),
+                 deviceState()->syncContext);
     ref.vertices = m_owlVertices.owlBuffer();
     ref.indices = m_owlIndices.owlBuffer();
   }
@@ -737,12 +742,12 @@ void DeviceBVH<P>::buildOwl(dco::OwlGeomRef &ref) {
 
 // Group level: one OWLGeom per BLS, in one BLAS per kind of geometry
 template<typename P>
-void DeviceBVH<P>::buildOwl(dco::OwlBLASRef &ref) {
+void DeviceBVH<P>::buildOwl(dco::OwlBLASRef &ref, const P *hostPrimitives) {
   OWLContext context = owlDeviceContext();
   std::vector<OWLGeom> geoms[dco::OwlBLASRef::NumKinds];
 
   for (unsigned i = 0; i < m_numPrimitives; ++i) {
-    const dco::BLS &bls = m_primitives[i];
+    const dco::BLS &bls = hostPrimitives[i];
     const dco::OwlGeomRef &data = bls.asOwl;
     if (data.numPrims == 0)
       continue;
@@ -791,7 +796,7 @@ void DeviceBVH<P>::buildOwl(dco::OwlBLASRef &ref) {
 // World level: a surface and a volume TLAS, with one entry per instance
 // and BLAS of its group (motion transforms: first transform only)
 template<typename P>
-void DeviceBVH<P>::buildOwl(dco::OwlTLASRef &ref) {
+void DeviceBVH<P>::buildOwl(dco::OwlTLASRef &ref, const P *hostPrimitives) {
   enum { SurfaceTLAS, VolumeTLAS, NumTLASs };
   std::vector<OWLGroup> blases[NumTLASs];
   std::vector<uint32_t> instIDs[NumTLASs];
@@ -801,7 +806,7 @@ void DeviceBVH<P>::buildOwl(dco::OwlTLASRef &ref) {
     if (!blas)
       return;
     // 4x3, column-major
-    const mat4 &m = inst.xfms[0];
+    const mat4 &m = inst.hostXfms[0];
     blases[tlas].push_back(blas);
     instIDs[tlas].push_back(inst.instID);
     for (int col = 0; col < 4; ++col) {
@@ -812,7 +817,7 @@ void DeviceBVH<P>::buildOwl(dco::OwlTLASRef &ref) {
   };
 
   for (unsigned i = 0; i < m_numPrimitives; ++i) {
-    const dco::Instance &inst = m_primitives[i];
+    const dco::Instance &inst = hostPrimitives[i];
     if (!inst.xfms || inst.len == 0)
       continue;
     addEntry(SurfaceTLAS, inst.theBVH.blas[dco::OwlBLASRef::Triangles], inst);

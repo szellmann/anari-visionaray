@@ -35,8 +35,8 @@ struct HDRI : public Light
 #else
   texture<float4, 2> m_radianceTexture;
 #endif
-  HostDeviceArray<float> m_cdfRows;
-  HostDeviceArray<float> m_cdfLastCol;
+  HostDeviceArray<float> m_cdfRows{deviceState()};
+  HostDeviceArray<float> m_cdfLastCol{deviceState()};
 };
 
 } // namespace visionaray

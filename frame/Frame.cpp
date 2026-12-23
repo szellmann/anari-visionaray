@@ -32,7 +32,9 @@ void *mapHostDeviceArray(Array &arr, bool onDevice=false)
 
 // Frame definitions //////////////////////////////////////////////////////////
 
-Frame::Frame(VisionarayGlobalState *s) : helium::BaseFrame(s)
+Frame::Frame(VisionarayGlobalState *s)
+  : helium::BaseFrame(s),
+    taa{false, s, s, s, s}
 {
   vframe = dco::createFrame();
   vframe.frameID = deviceState()->dcos.frames.alloc(vframe);
@@ -340,6 +342,11 @@ void Frame::renderFrame()
             frame.toneMap(
                 x, y, frame.accumSample(x, y, ~0, frame.pixelSample(x, y)));
           });
+#ifdef WITH_CUDA
+      CUDA_SAFE_CALL(cudaStreamSynchronize(taa.stream));
+#elif defined(WITH_HIP)
+      HIP_SAFE_CALL(hipStreamSynchronize(taa.stream));
+#endif
 
       // Copy buffers for next pass
 #ifdef WITH_CUDA

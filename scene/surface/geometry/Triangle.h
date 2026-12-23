@@ -30,11 +30,16 @@ struct Triangle : public Geometry
   std::array<helium::IntrusivePtr<Array1D>, 5>
       m_vertexAttributes, m_faceVaryingAttributes;
 
-  HostDeviceArray<dco::Triangle> m_triangles;
-  HostDeviceArray<uint3> vindex;
-  HostDeviceArray<float3> vnormals, fvnormals;
-  HostDeviceArray<float4> vtangents, fvtangents;
-  HostDeviceArray<uint8_t> vattributes[5], fvattributes[5];
+  HostDeviceArray<dco::Triangle> m_triangles{deviceState()};
+  HostDeviceArray<uint3> vindex{deviceState()};
+  HostDeviceArray<float3> vnormals{deviceState()};
+  HostDeviceArray<float3> fvnormals{deviceState()};
+  HostDeviceArray<float4> vtangents{deviceState()};
+  HostDeviceArray<float4> fvtangents{deviceState()};
+  HostDeviceArray<uint8_t> vattributes[5]{
+      deviceState(), deviceState(), deviceState(), deviceState(), deviceState()};
+  HostDeviceArray<uint8_t> fvattributes[5]{
+      deviceState(), deviceState(), deviceState(), deviceState(), deviceState()};
 };
 
 } // namespace visionaray

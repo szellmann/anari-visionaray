@@ -36,14 +36,16 @@ struct DeviceTexture : texture_base<Dim, pointer_storage<T, Dim>>
 
   DeviceTexture() = default;
 
-  explicit DeviceTexture(const texture<T, Dim> &tex) : base_type(tex)
+  DeviceTexture(const texture<T, Dim> &tex, const SyncContext::SP &syncContext)
+    : base_type(tex)
   {
     size_t n = 1;
     for (unsigned d = 0; d < Dim; ++d)
       n *= tex.size()[d];
     texels = DeviceArray<T>(n);
     if (n > 0)
-      std::memcpy((void *)texels.data(), (const void *)tex.data(), n * sizeof(T));
+      deviceMemcpy((void *)texels.data(), (const void *)tex.data(), n * sizeof(T),
+                   syncContext);
     this->reset(texels.data());
   }
 

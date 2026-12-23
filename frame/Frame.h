@@ -80,15 +80,15 @@ struct Frame : public helium::BaseFrame
 
   dco::Frame vframe;
 
-  HostDeviceArray<uint32_t> m_pixelBuffer;
-  HostDeviceArray<float> m_depthBuffer;
-  HostDeviceArray<float3> m_normalBuffer;
-  HostDeviceArray<float3> m_albedoBuffer;
-  HostDeviceArray<float4> m_motionVecBuffer;
-  HostDeviceArray<uint32_t> m_primIdBuffer;
-  HostDeviceArray<uint32_t> m_objIdBuffer;
-  HostDeviceArray<uint32_t> m_instIdBuffer;
-  HostDeviceArray<float4> m_accumBuffer;
+  HostDeviceArray<uint32_t> m_pixelBuffer{deviceState()};
+  HostDeviceArray<float> m_depthBuffer{deviceState()};
+  HostDeviceArray<float3> m_normalBuffer{deviceState()};
+  HostDeviceArray<float3> m_albedoBuffer{deviceState()};
+  HostDeviceArray<float4> m_motionVecBuffer{deviceState()};
+  HostDeviceArray<uint32_t> m_primIdBuffer{deviceState()};
+  HostDeviceArray<uint32_t> m_objIdBuffer{deviceState()};
+  HostDeviceArray<uint32_t> m_instIdBuffer{deviceState()};
+  HostDeviceArray<float4> m_accumBuffer{deviceState()};
 
   struct {
     bool enabled{false};

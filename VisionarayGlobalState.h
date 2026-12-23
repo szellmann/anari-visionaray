@@ -40,6 +40,18 @@ struct VisionarayGlobalState : public helium::BaseGlobalDeviceState
   ~VisionarayGlobalState();
 };
 
+// Device array constructors //////////////////////////////////////////////////
+
+template <typename T>
+HostDeviceArray<T>::HostDeviceArray(VisionarayGlobalState *s)
+  : syncContext(s->syncContext)
+{}
+
+template <typename T>
+DeviceObjectArray<T>::DeviceObjectArray(VisionarayGlobalState *s)
+  : syncContext(s->syncContext)
+{}
+
 // Helper functions/macros ////////////////////////////////////////////////////
 
 inline VisionarayGlobalState *asVisionarayState(helium::BaseGlobalDeviceState *s)

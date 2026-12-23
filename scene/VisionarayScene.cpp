@@ -24,9 +24,12 @@ static typename dco::TopLevelBVH<P>::bvh_ref topLevelBVH(DeviceBVH<P> &bvh)
 VisionarayScene::VisionarayScene(
     VisionarayScene::Type type, VisionarayGlobalState *state)
   : type(type), m_state(state), m_TLS(state), m_worldTLS(state),
-    m_allLights(state->syncContext), m_hittableLights(state->syncContext),
-    m_BLSs(state->syncContext),
-    m_worldBLSs(state->syncContext)
+    m_instances(state), m_geometries(state),
+    m_materials(state), m_volumes(state),
+    m_lights(state), m_objIds(state),
+    m_allLights(state), m_hittableLights(state),
+    m_BLSs(state),
+    m_worldBLSs(state)
 {
   reset();
 }
@@ -66,8 +69,10 @@ void VisionarayScene::commit()
       if (!dco::validHandle(inst.groupID)) continue;
       dco::Group group = deviceState()->dcos.groups[inst.groupID];
 
+      const auto lights = hostCopy(group.lights, group.numLights,
+                                   deviceState()->syncContext);
       for (unsigned i=0; i<group.numLights; ++i)
-        m_allLights.alloc({group.lights[i], inst.instID});
+        m_allLights.alloc({lights[i], inst.instID});
     }
 
     buildHittableLights();

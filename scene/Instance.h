@@ -45,10 +45,10 @@ struct Instance : public Object
 
   dco::Instance vinstance;
 
-  HostDeviceArray<mat4> m_xfms;
-  HostDeviceArray<mat3> m_normalXfms;
-  HostDeviceArray<mat3> m_affineInv;
-  HostDeviceArray<vec3> m_transInv;
+  HostDeviceArray<mat4> m_xfms{deviceState()};
+  HostDeviceArray<mat3> m_normalXfms{deviceState()};
+  HostDeviceArray<mat3> m_affineInv{deviceState()};
+  HostDeviceArray<vec3> m_transInv{deviceState()};
 
   void dispatch();
 };

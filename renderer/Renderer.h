@@ -73,7 +73,7 @@ struct Renderer : public Object
 
  protected:
   helium::ChangeObserverPtr<Array1D> m_clipPlanes;
-  HostDeviceArray<float4> m_clipPlanesOnDevice;
+  HostDeviceArray<float4> m_clipPlanesOnDevice{deviceState()};
 #ifdef WITH_CUDA
   cuda_texture<vector<4, unorm<8>>, 2> m_bgTexture;
 #elif defined(WITH_HIP)

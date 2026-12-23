@@ -38,7 +38,8 @@ struct Geometry : public Object
   std::optional<float4> m_uniformAttributes[5];
   std::array<helium::IntrusivePtr<Array1D>, 5> m_attributes;
 
-  HostDeviceArray<uint8_t> vattributes[5];
+  HostDeviceArray<uint8_t> vattributes[5]{
+      deviceState(), deviceState(), deviceState(), deviceState(), deviceState()};
 
   void dispatch();
 };

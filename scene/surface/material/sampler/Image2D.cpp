@@ -54,7 +54,8 @@ void Image2D::finalize()
 
 void Image2D::updateImageData()
 {
-  vimage = imageSamplerTexture<2>(m_image, m_linearFilter, {m_wrapMode1, m_wrapMode2});
+  vimage = imageSamplerTexture<2>(m_image, m_linearFilter, {m_wrapMode1, m_wrapMode2},
+      deviceState()->syncContext);
   if (!vimage) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "unsupported element type Image2D sampler: %s",

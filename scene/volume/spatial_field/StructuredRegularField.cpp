@@ -72,7 +72,7 @@ void StructuredRegularField::finalize()
   m_dataTexture = hip_texture<float, 3>(tex);
   vfield.asStructuredRegular.sampler = hip_texture_ref<float, 3>(m_dataTexture);
 #elif defined(WITH_OWL)
-  m_dataTexture = DeviceTexture<float, 3>(tex);
+  m_dataTexture = DeviceTexture<float, 3>(tex, deviceState()->syncContext);
   vfield.asStructuredRegular.sampler = texture_ref<float, 3>(m_dataTexture);
 #else
   vfield.asStructuredRegular.sampler = texture_ref<float, 3>(m_dataTexture);

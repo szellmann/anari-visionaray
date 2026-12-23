@@ -35,7 +35,7 @@ struct NanoVDBField : public SpatialField
 
   helium::IntrusivePtr<Array1D> m_gridData;
 
-  HostDeviceArray<uint8_t> m_deviceGrid;
+  HostDeviceArray<uint8_t> m_deviceGrid{deviceState()};
 
   aabb m_bounds;
 };

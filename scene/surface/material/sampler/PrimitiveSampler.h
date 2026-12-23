@@ -19,7 +19,7 @@ struct PrimitiveSampler : public Sampler
   helium::IntrusivePtr<Array1D> m_array;
   uint32_t m_offset{0};
 
-  HostDeviceArray<uint8_t> varray;
+  HostDeviceArray<uint8_t> varray{deviceState()};
 };
 
 } // namespace visionaray

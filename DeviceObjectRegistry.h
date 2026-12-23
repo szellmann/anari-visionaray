@@ -11,19 +11,19 @@ namespace visionaray
 {
 struct DeviceCopyableObjects
 {
-  DeviceCopyableObjects(SyncContext::SP syncContext)
-    : TLSs(syncContext),
-      worlds(syncContext),
-      groups(syncContext),
-      surfaces(syncContext),
-      instances(syncContext),
-      geometries(syncContext),
-      materials(syncContext),
-      samplers(syncContext),
-      volumes(syncContext),
-      spatialFields(syncContext),
-      lights(syncContext),
-      frames(syncContext)
+  DeviceCopyableObjects(VisionarayGlobalState *s)
+    : TLSs(s),
+      worlds(s),
+      groups(s),
+      surfaces(s),
+      instances(s),
+      geometries(s),
+      materials(s),
+      samplers(s),
+      volumes(s),
+      spatialFields(s),
+      lights(s),
+      frames(s)
   {}
 
   // One TLS per world

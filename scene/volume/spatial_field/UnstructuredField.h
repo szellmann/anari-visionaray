@@ -26,13 +26,13 @@ struct UnstructuredField : public SpatialField
  private:
 
   // first order unstructured elements
-  HostDeviceArray<dco::UElem> m_elements;
-  HostDeviceArray<float4> m_vertices;
-  HostDeviceArray<uint64_t> m_indices;
+  HostDeviceArray<dco::UElem> m_elements{deviceState()};
+  HostDeviceArray<float4> m_vertices{deviceState()};
+  HostDeviceArray<uint64_t> m_indices{deviceState()};
 
   // vertex-centric voxel grids ("stitcher gridlets")
-  HostDeviceArray<dco::UElemGrid> m_grids;
-  HostDeviceArray<float> m_gridScalars;
+  HostDeviceArray<dco::UElemGrid> m_grids{deviceState()};
+  HostDeviceArray<float> m_gridScalars{deviceState()};
 
   // sampling accels
 #ifdef WITH_CUDA
@@ -55,8 +55,8 @@ struct UnstructuredField : public SpatialField
   bvh4<basic_triangle<3,float>> m_shellBVH;
 #endif
   // for marching
-  HostDeviceArray<uint64_t> m_faceNeighbors;
-  HostDeviceArray<basic_triangle<3,float>> m_shell;
+  HostDeviceArray<uint64_t> m_faceNeighbors{deviceState()};
+  HostDeviceArray<basic_triangle<3,float>> m_shell{deviceState()};
 
   struct Parameters
   {

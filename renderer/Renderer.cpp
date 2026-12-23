@@ -153,7 +153,7 @@ void Renderer::finalize()
 #elif defined(WITH_HIP)
     m_bgTexture = hip_texture<vector<4, unorm<8>>, 2>(tex);
 #elif defined(WITH_OWL)
-    m_bgTexture = DeviceTexture<vector<4, unorm<8>>, 2>(tex);
+    m_bgTexture = DeviceTexture<vector<4, unorm<8>>, 2>(tex, deviceState()->syncContext);
 #endif
 
 #ifdef WITH_CUDA

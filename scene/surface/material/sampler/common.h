@@ -83,7 +83,8 @@ template <unsigned Dim, typename Image>
 inline std::shared_ptr<ImageSamplerTexture<Dim>> imageSamplerTexture(
     const Image &img,
     bool linearFilter,
-    const std::array<tex_address_mode, Dim> &wrapModes)
+    const std::array<tex_address_mode, Dim> &wrapModes,
+    const SyncContext::SP &syncContext)
 {
   // By image, the image's last data change, filter and wrap modes; kept
   // while samplers use them
@@ -124,7 +125,9 @@ inline std::shared_ptr<ImageSamplerTexture<Dim>> imageSamplerTexture(
   for (unsigned i = 0; i < Dim; ++i)
     tex.set_address_mode(i, wrapModes[i]);
 
-#if defined(WITH_CUDA) || defined(WITH_HIP) || defined(WITH_OWL)
+#if defined(WITH_OWL) && !defined(WITH_CUDA)
+  auto shared = std::make_shared<ImageSamplerTexture<Dim>>(tex, syncContext);
+#elif defined(WITH_CUDA) || defined(WITH_HIP)
   auto shared = std::make_shared<ImageSamplerTexture<Dim>>(tex);
 #else
   auto shared = std::make_shared<ImageSamplerTexture<Dim>>(std::move(tex));

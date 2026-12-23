@@ -139,7 +139,7 @@ void HDRI::finalize()
 #elif defined(WITH_HIP)
   m_radianceTexture = hip_texture<float4, 2>(tex);
 #elif defined(WITH_OWL)
-  m_radianceTexture = DeviceTexture<float4, 2>(tex);
+  m_radianceTexture = DeviceTexture<float4, 2>(tex, deviceState()->syncContext);
 #endif
 
 #ifdef WITH_CUDA

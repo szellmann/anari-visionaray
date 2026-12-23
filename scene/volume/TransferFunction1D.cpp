@@ -145,7 +145,7 @@ void TransferFunction1D::finalize()
   transFuncTexture = hip_texture<float4, 1>(tex);
   vvol.asTransferFunction1D.sampler = hip_texture_ref<float4, 1>(transFuncTexture);
 #elif defined(WITH_OWL)
-  transFuncTexture = DeviceTexture<float4, 1>(tex);
+  transFuncTexture = DeviceTexture<float4, 1>(tex, deviceState()->syncContext);
   vvol.asTransferFunction1D.sampler = texture_ref<float4, 1>(transFuncTexture);
 #else
   vvol.asTransferFunction1D.sampler = texture_ref<float4, 1>(transFuncTexture);

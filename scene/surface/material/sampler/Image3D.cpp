@@ -55,7 +55,8 @@ void Image3D::finalize()
 
 void Image3D::updateImageData()
 {
-  vimage = imageSamplerTexture<3>(m_image, m_linearFilter, {m_wrapMode1, m_wrapMode2, m_wrapMode3});
+  vimage = imageSamplerTexture<3>(m_image, m_linearFilter, {m_wrapMode1, m_wrapMode2, m_wrapMode3},
+      deviceState()->syncContext);
   if (!vimage) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "unsupported element type Image3D sampler: %s",

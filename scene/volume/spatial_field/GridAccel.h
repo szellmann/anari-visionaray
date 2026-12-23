@@ -88,13 +88,13 @@ private:
   VisionarayGlobalState *m_state{nullptr};
 
   // step size to take per cell (e.g., for implicit ISOs)
-  HostDeviceArray<float> m_stepSizes;
+  HostDeviceArray<float> m_stepSizes{deviceState()};
 
   // min/max ranges
-  HostDeviceArray<box1> m_valueRanges;
+  HostDeviceArray<box1> m_valueRanges{deviceState()};
 
   // majorants/max opacities
-  HostDeviceArray<float> m_maxOpacities;
+  HostDeviceArray<float> m_maxOpacities{deviceState()};
 
   // Number of MCs
   int3 m_dims{0};

@@ -25,8 +25,8 @@ struct GaussianSplat : public Volume
 
   DeviceBVH<dco::Gaussian> m_splatBVH;
 
-  HostDeviceArray<dco::Gaussian> m_gaussians;
-  HostDeviceArray<float3> m_colors;
+  HostDeviceArray<dco::Gaussian> m_gaussians{deviceState()};
+  HostDeviceArray<float3> m_colors{deviceState()};
 
   aabb m_bounds;
 
@@ -36,7 +36,7 @@ struct GaussianSplat : public Volume
   helium::ChangeObserverPtr<Array1D> m_vertexOpacity;
   helium::ChangeObserverPtr<Array1D> m_f_dc;
 
-  HostDeviceArray<uint3> vindex;
+  HostDeviceArray<uint3> vindex{deviceState()};
 };
 
 } // namespace visionaray
