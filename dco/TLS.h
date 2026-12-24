@@ -39,9 +39,7 @@ VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     Ray ray, const TLS &tls, bool shadow)
 {
-  ray.intersectionMask
-      = Ray::Triangle | Ray::Quad | Ray::Sphere | Ray::Cone | Ray::Cylinder |
-        Ray::Curve | Ray::BezierCurve | Ray::ISOSurface;
+  ray.intersectionMask = Ray::AnySurface;
   if (shadow) {
     ShadowRay shadowRay = *(ShadowRay *)&ray;
     return intersect(shadowRay, surfaceAccel(tls));

@@ -53,6 +53,9 @@ void VisionarayScene::commit()
                         BVH_FLAG_PREFER_FAST_BUILD | BVH_FLAG_NO_STREAM_SYNCHRONIZE);
     }
 
+    m_numSurfaces = 0;
+    m_numVolumes = 0;
+
     // Build flat list of lights
     m_allLights.clear();
 
@@ -60,7 +63,7 @@ void VisionarayScene::commit()
     for (unsigned i=0; i<m_lights.size(); ++i)
       m_allLights.alloc({m_lights[i], ~0u});
 
-    // instanced lights
+    // instanced lights; also count the surfaces and volumes
     for (const dco::Handle &instID : m_instances) {
       if (!dco::validHandle(instID)) continue;
 
@@ -68,6 +71,9 @@ void VisionarayScene::commit()
 
       if (!dco::validHandle(inst.groupID)) continue;
       dco::Group group = deviceState()->dcos.groups[inst.groupID];
+
+      m_numSurfaces += group.numGeoms;
+      m_numVolumes += group.numVolumes;
 
       const auto lights = hostCopy(group.lights, group.numLights,
                                    deviceState()->syncContext);
@@ -140,6 +146,12 @@ aabb VisionarayScene::getBounds()
     return m_worldTLS.getBounds();
   else
     return m_TLS.getBounds();
+}
+
+unsigned VisionarayScene::intersectionMask() const
+{
+  return (m_geometries.empty() ? 0u : (unsigned)Ray::AnySurface)
+       | (m_volumes.empty() ? 0u : (unsigned)Ray::AnyVolume);
 }
 
 void VisionarayScene::attachInstance(dco::Instance inst, unsigned userID)
@@ -283,6 +295,8 @@ void VisionarayScene::dispatch()
 #endif
 
     dco::World world = dco::createWorld(); // TODO: move TLS and EPS in here!
+    world.numSurfaces = m_numSurfaces;
+    world.numVolumes = m_numVolumes;
     world.allLights = m_allLights.devicePtr();
 
     world.numLights = (unsigned)m_allLights.size();

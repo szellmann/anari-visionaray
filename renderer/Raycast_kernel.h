@@ -26,7 +26,9 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
 
   dco::World world = onDevice.worlds[worldID];
 
-  auto hr = intersectSurfaces(ray, onDevice.TLSs[worldID], /*shadow:*/false);
+  hit_record<Ray, primitive<unsigned>> hr;
+  if (world.numSurfaces)
+    hr = intersectSurfaces(ray, onDevice.TLSs[worldID], /*shadow:*/false);
 
   bool hit = false;
 
@@ -175,7 +177,9 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     result.color = over(float4(surfaceColor, surfaceAlpha), bgColor);
   }
 
-  auto hrv = intersectVolumeBounds(ray, onDevice.TLSs[worldID]);
+  dco::HitRecordVolume hrv;
+  if (world.numVolumes)
+    hrv = intersectVolumeBounds(ray, onDevice.TLSs[worldID]);
 
   if (hrv.hit) {
     const auto &inst = onDevice.instances[hrv.instID];

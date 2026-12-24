@@ -27,6 +27,10 @@ struct VisionarayScene
   DeviceHandleArray m_lights;
   HostDeviceArray<uint32_t> m_objIds;
 
+  // surfaces and volumes of all instances (only used if type is World!)
+  unsigned m_numSurfaces{0};
+  unsigned m_numVolumes{0};
+
   // flat list of lights (only used if type is World!)
   DeviceObjectArray<dco::LightRef> m_allLights;
 
@@ -64,6 +68,8 @@ struct VisionarayScene
   void attachVolume(dco::Volume vol, dco::BLS bls, unsigned userID=~0u);
   void attachLight(dco::Light light, unsigned userID=~0u);
   aabb getBounds();
+  // the kinds of rays that can hit something in this group
+  unsigned intersectionMask() const;
   // the group's accel, as instances refer to it
 #ifdef WITH_OWL
   dco::OwlBLASRef refBVH();

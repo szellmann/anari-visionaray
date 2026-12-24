@@ -144,6 +144,7 @@ void Instance::visionarayInstanceUpdate()
 {
   vinstance.userID = m_id;
   vinstance.groupID = group()->visionarayScene().m_groupID;
+  vinstance.intersectionMask = group()->visionarayScene().intersectionMask();
 
   for (int i=0; i<5; ++i) {
     if (m_uniformAttributes[i]) {
