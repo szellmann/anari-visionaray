@@ -22,6 +22,8 @@ struct Volume : public Object
   dco::BLS visionarayBLS() const;
 
  protected:
+  // the volume as the BVH's only primitive
+  HostDeviceArray<dco::Volume> m_primitives{deviceState()};
   DeviceBVH<dco::Volume> m_BVH;
 
   uint32_t m_id{~0u};

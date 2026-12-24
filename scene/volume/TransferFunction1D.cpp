@@ -151,7 +151,8 @@ void TransferFunction1D::finalize()
   vvol.asTransferFunction1D.sampler = texture_ref<float4, 1>(transFuncTexture);
 #endif
 
-  m_BVH.update(&vvol, 1, 0); // no spatial splits for volumes/aabbs
+  m_primitives.set(0, vvol);
+  m_BVH.update(m_primitives.devicePtr(), 1, 0); // no spatial splits for volumes/aabbs
 
   vBLS.type = dco::BLS::Volume;
 #if defined(WITH_OWL)

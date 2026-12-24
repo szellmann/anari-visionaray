@@ -50,12 +50,15 @@ void ISOSurface::finalize()
     return;
   }
 
+  m_values.resize(m_isoValue->size());
+  m_values.reset(m_isoValue->beginAs<float>());
+
   m_isoSurface.resize(1);
 
   m_isoSurface[0].field = m_field->visionaraySpatialField();
   m_isoSurface[0].bounds = m_field->bounds();
   m_isoSurface[0].numValues = m_isoValue->size();
-  m_isoSurface[0].values = m_isoValue->beginAs<float>();
+  m_isoSurface[0].values = m_values.devicePtr();
 
   vgeom.primitives.data = m_isoSurface.devicePtr();
   vgeom.primitives.len = m_isoSurface.size();
