@@ -152,14 +152,20 @@ struct Frame
     const auto idx = y * size.x + x;
 
     if (taa.enabled) {
-      int2 prevID = int2(float2(x,y) + motionVecBuffer[idx].xy());
-      prevID = clamp(prevID, int2(0), int2(size)-int2(1));
-      const auto prevIdx = prevID.y * size.x + prevID.x;
+      int2 prevID = int2(floor(float2(x,y) + motionVecBuffer[idx].xy() + float2(0.5f)));
 
       float3 currAlbedo = taa.currAlbedoBuffer[idx];
-      float3 prevAlbedo = taa.prevAlbedoBuffer[prevIdx];
 
-      float albedoDiff = length(currAlbedo - prevAlbedo);
+      // At edges, jittered samples alternate between the surfaces; so only
+      // reject the history if the albedo isn't found in the neighborhood
+      float albedoDiff = FLT_MAX;
+      for (int j=-1; j<=1; ++j) {
+        for (int i=-1; i<=1; ++i) {
+          int2 nID = clamp(prevID + int2(i,j), int2(0), int2(size)-int2(1));
+          float3 prevAlbedo = taa.prevAlbedoBuffer[nID.y * size.x + nID.x];
+          albedoDiff = fminf(albedoDiff, length(currAlbedo - prevAlbedo));
+        }
+      }
 
       float alpha = taa.alpha;
 
