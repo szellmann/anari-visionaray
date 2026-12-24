@@ -50,6 +50,8 @@ struct Instance : public Object
   HostDeviceArray<mat3> m_affineInv{deviceState()};
   HostDeviceArray<vec3> m_transInv{deviceState()};
 
+  // needs the BVH of the group to be up to date
+  void updateBounds();
   void dispatch();
 };
 

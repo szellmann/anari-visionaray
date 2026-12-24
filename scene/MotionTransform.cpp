@@ -62,6 +62,7 @@ void MotionTransform::visionarayInstanceUpdate()
   vinstance.len = m_xfms.size();
   vinstance.time = m_time;
 
+  updateBounds();
   dispatch();
 }
 

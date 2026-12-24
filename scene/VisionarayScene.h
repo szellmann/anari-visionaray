@@ -45,6 +45,8 @@ struct VisionarayScene
   // Accels //
   DeviceBVH<dco::BLS> m_TLS;
   DeviceBVH<dco::Instance> m_worldTLS;
+  aabb m_bounds;
+  TimeStamp m_boundsTime{0};
   DeviceObjectArray<dco::BLS> m_BLSs;
   DeviceObjectArray<dco::Instance> m_worldBLSs;
 

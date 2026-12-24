@@ -20,6 +20,8 @@ struct Instance
   unsigned groupID;
   // what the group contains: Ray::AnySurface and/or Ray::AnyVolume
   unsigned intersectionMask;
+  // world space bounds
+  aabb bounds;
   Uniform uniformAttributes[5];
 #ifdef WITH_OWL
   // the group's BLASes
@@ -47,6 +49,7 @@ inline Instance createInstance()
   inst.instID  = UINT_MAX;
   inst.userID  = UINT_MAX;
   inst.groupID = UINT_MAX;
+  inst.bounds.invalidate();
   return inst;
 }
 
@@ -62,49 +65,9 @@ inline bool hasGroupBounds(const Instance &inst)
 }
 
 VSNRAY_FUNC
-inline aabb groupBounds(const Instance &inst)
-{
-#ifdef WITH_OWL
-  return inst.theBVH.bounds;
-#else
-  return inst.theBVH.node(0).get_bounds();
-#endif
-}
-
-VSNRAY_FUNC
 inline aabb get_bounds(const Instance &inst)
 {
-  if (inst.type == Instance::Transform && hasGroupBounds(inst)) {
-
-    aabb bound = groupBounds(inst);
-    mat3f rot = inverse(inst.affineInv[0]);
-    vec3f trans = -inst.transInv[0];
-    auto verts = compute_vertices(bound);
-    aabb result;
-    result.invalidate();
-    for (vec3 v : verts) {
-      v = rot * v + trans;
-      result.insert(v);
-    }
-    return result;
-  } else if (inst.type == Instance::MotionTransform && inst.len
-          && hasGroupBounds(inst)) {
-    aabb result;
-    result.invalidate();
-    for (unsigned i = 0; i < inst.len; ++i) {
-      aabb bound = groupBounds(inst);
-      mat3f rot = inverse(inst.affineInv[i]);
-      vec3f trans = -inst.transInv[i];
-      auto verts = compute_vertices(bound);
-      for (vec3 v : verts) {
-        v = rot * v + trans;
-        result.insert(v);
-      }
-    }
-    return result;
-  }
-
-  return {};
+  return inst.bounds;
 }
 
 inline void split_primitive(

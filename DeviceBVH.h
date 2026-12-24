@@ -629,7 +629,9 @@ void DeviceBVH<P>::rebuildDeviceBVH2() {
 #endif
   } else {
     // Until we have a high-quality GPU builder, do that on the CPU!
-    rebuildHostBVH2();
+    // These are top-level BVHs, where testing a primitive (e.g. an instance)
+    // means to traverse another BVH: only put one in each leaf
+    rebuildHostBVH2(1);
 
     copyBVH(m_deviceBVH2, m_hostBVH2);
   }

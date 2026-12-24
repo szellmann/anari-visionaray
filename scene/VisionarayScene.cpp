@@ -31,6 +31,7 @@ VisionarayScene::VisionarayScene(
     m_BLSs(state),
     m_worldBLSs(state)
 {
+  m_bounds.invalidate();
   reset();
 }
 
@@ -48,9 +49,11 @@ void VisionarayScene::commit()
   if (type == World) {
     // Build TLS
     if (!m_worldBLSs.empty()) {
-      m_worldTLS.update(m_worldBLSs.devicePtr(),
-                        m_worldBLSs.size(),
-                        BVH_FLAG_PREFER_FAST_BUILD | BVH_FLAG_NO_STREAM_SYNCHRONIZE);
+      unsigned flags = BVH_FLAG_PREFER_FAST_BUILD | BVH_FLAG_NO_STREAM_SYNCHRONIZE;
+#ifdef WITH_CUDA
+      flags &= ~BVH_FLAG_PREFER_FAST_BUILD;
+#endif
+      m_worldTLS.update(m_worldBLSs.devicePtr(), m_worldBLSs.size(), flags);
     }
 
     m_numSurfaces = 0;
@@ -142,10 +145,14 @@ bool VisionarayScene::isValid() const
 aabb VisionarayScene::getBounds()
 {
   // bounds that were valid when commit was called:
-  if (type == World)
-    return m_worldTLS.getBounds();
-  else
-    return m_TLS.getBounds();
+  const TimeStamp rebuildTime = type == World
+      ? m_worldTLS.lastRebuildTime() : m_TLS.lastRebuildTime();
+  // Getting them from the BVH can mean to copy them from the device
+  if (m_boundsTime != rebuildTime) {
+    m_bounds = type == World ? m_worldTLS.getBounds() : m_TLS.getBounds();
+    m_boundsTime = rebuildTime;
+  }
+  return m_bounds;
 }
 
 unsigned VisionarayScene::intersectionMask() const

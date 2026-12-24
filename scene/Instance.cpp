@@ -167,7 +167,20 @@ void Instance::visionarayInstanceUpdate()
 #endif
   vinstance.len = m_xfms.size();
 
+  updateBounds();
   dispatch();
+}
+
+void Instance::updateBounds()
+{
+  const auto verts = compute_vertices(group()->visionarayScene().getBounds());
+  const mat4 *xfms = m_xfms.data();
+
+  vinstance.bounds.invalidate();
+  for (size_t i=0; i<m_xfms.size(); ++i) {
+    for (const vec3 &v : verts)
+      vinstance.bounds.insert((xfms[i] * vec4(v, 1.f)).xyz());
+  }
 }
 
 void Instance::dispatch()
