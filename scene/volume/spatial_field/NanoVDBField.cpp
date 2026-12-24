@@ -46,7 +46,7 @@ void NanoVDBField::finalize()
   // size is deprecated in later versions:
   m_deviceGrid.resize(gridHandle.size());
   m_deviceGrid.reset((uint8_t *)gridHandle.data());
-  vfield.asNanoVDB.grid = (nanovdb::NanoGrid<float> *)m_deviceGrid.devicePtr();
+  vfield.asNanoVDB.grid = (nanovdb::NanoGrid<float> *)m_deviceGrid.moveToDevice();
 
   auto boundsMin = gridHandle.gridMetaData()->worldBBox().min();
   auto boundsMax = gridHandle.gridMetaData()->worldBBox().max();
@@ -68,7 +68,7 @@ void NanoVDBField::finalize()
 
 bool NanoVDBField::isValid() const
 {
-  return !m_deviceGrid.empty();
+  return vfield.asNanoVDB.grid != nullptr;
 }
 
 aabb NanoVDBField::bounds() const

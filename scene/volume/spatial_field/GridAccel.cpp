@@ -46,9 +46,9 @@ void GridAccel::init(int3 dims, box3 worldBounds, box3 gridBounds)
   vaccel.dims = m_dims;
   vaccel.worldBounds = m_worldBounds;
   vaccel.gridBounds = gridBounds;
-  vaccel.stepSizes = m_stepSizes.devicePtr();
-  vaccel.valueRanges = m_valueRanges.devicePtr();
-  vaccel.maxOpacities = m_maxOpacities.devicePtr();
+  vaccel.stepSizes = m_stepSizes.moveToDevice();
+  vaccel.valueRanges = m_valueRanges.moveToDevice();
+  vaccel.maxOpacities = m_maxOpacities.moveToDevice();
 }
 
 dco::GridAccel &GridAccel::visionarayAccel()

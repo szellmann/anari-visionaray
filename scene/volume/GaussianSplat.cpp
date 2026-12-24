@@ -61,8 +61,8 @@ void GaussianSplat::finalize()
     m_bounds.insert(bbox);
   }
 
-  vvol.asGaussianSplat.primitives.data = m_gaussians.devicePtr();
   vvol.asGaussianSplat.primitives.len = m_gaussians.size();
+  vvol.asGaussianSplat.primitives.data = m_gaussians.moveToDevice();
 
   std::vector<float3> rgb;
   if (m_f_dc) {
@@ -82,7 +82,7 @@ void GaussianSplat::finalize()
     m_colors.resize(rgb.size());
     m_colors.reset(rgb.data());
 
-    vvol.asGaussianSplat.colors.data = m_colors.devicePtr();
+    vvol.asGaussianSplat.colors.data = m_colors.moveToDevice();
     vvol.asGaussianSplat.colors.len = rgb.size();
     vvol.asGaussianSplat.colors.typeInfo = getInfo(ANARI_FLOAT32_VEC3);
   }

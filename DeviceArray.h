@@ -673,6 +673,17 @@ struct HostDeviceArray : public std::vector<T>
     return deviceData.data();
   }
 
+  // Like devicePtr(), but also frees the host copy (the array is empty on the
+  // host then); for data the host doesn't need anymore
+  T *moveToDevice()
+  {
+    updateOnDevice();
+
+    std::unique_lock<std::mutex> l(mtx);
+    Base().swap(*this);
+    return deviceData.data();
+  }
+
  protected:
   DeviceArray<T> deviceData;
   bool updated = true;

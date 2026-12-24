@@ -91,14 +91,14 @@ void BezierCurve::finalize()
     }
   }
 
-  vgeom.primitives.data = m_curves.devicePtr();
   vgeom.primitives.len = m_curves.size();
+  vgeom.primitives.data = m_curves.moveToDevice();
 
   if (m_index) {
     vindex.resize(m_index->size());
     vindex.reset(m_index->beginAs<unsigned>());
 
-    vgeom.index.data = m_index->begin();
+    vgeom.index.data = vindex.moveToDevice();
     vgeom.index.len = m_index->size();
     vgeom.index.typeInfo = getInfo(m_index->elementType());
   }
@@ -112,7 +112,7 @@ void BezierCurve::finalize()
       vattributes[i].resize(sizeInBytes);
       vattributes[i].reset(m_vertexAttributes[i]->begin());
 
-      vgeom.vertex.attributes[i].data = vattributes[i].devicePtr();
+      vgeom.vertex.attributes[i].data = vattributes[i].moveToDevice();
       vgeom.vertex.attributes[i].len = m_vertexAttributes[i]->size();
       vgeom.vertex.attributes[i].typeInfo
           = getInfo(m_vertexAttributes[i]->elementType());

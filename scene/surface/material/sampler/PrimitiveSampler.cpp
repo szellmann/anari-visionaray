@@ -30,7 +30,7 @@ void PrimitiveSampler::finalize()
 
   vsampler.asPrimitive.typeInfo = getInfo(m_array->elementType());
   vsampler.asPrimitive.len = m_array->size(); // num elements!
-  vsampler.asPrimitive.data = varray.devicePtr();
+  vsampler.asPrimitive.data = varray.moveToDevice();
   vsampler.asPrimitive.offset = m_offset;
 
   Sampler::dispatch();

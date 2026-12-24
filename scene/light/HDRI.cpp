@@ -155,8 +155,8 @@ void HDRI::finalize()
   vlight.asHDRI.toWorld.col2 =  normalize(cross(vlight.asHDRI.toWorld.col0,
                                                 vlight.asHDRI.toWorld.col1));
   vlight.asHDRI.toLocal = inverse(vlight.asHDRI.toWorld);
-  vlight.asHDRI.cdf.lastCol = m_cdfRows.devicePtr();
-  vlight.asHDRI.cdf.rows = m_cdfLastCol.devicePtr();
+  vlight.asHDRI.cdf.lastCol = m_cdfRows.moveToDevice();
+  vlight.asHDRI.cdf.rows = m_cdfLastCol.moveToDevice();
   vlight.asHDRI.cdf.width = width;
   vlight.asHDRI.cdf.height = height;
 
