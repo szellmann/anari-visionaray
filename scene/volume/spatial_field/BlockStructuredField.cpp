@@ -122,6 +122,10 @@ void BlockStructuredField::finalize()
 
   buildGrid();
 
+  // The host doesn't need these anymore
+  m_blocks.moveToDevice();
+  m_scalars.moveToDevice();
+
   vfield.gridAccel = m_gridAccel.visionarayAccel();
 
   dispatch();

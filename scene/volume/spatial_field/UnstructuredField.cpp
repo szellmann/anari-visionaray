@@ -306,6 +306,15 @@ void UnstructuredField::finalize()
 
   buildGrid();
 
+  // The host doesn't need these anymore
+  m_vertices.moveToDevice();
+  m_indices.moveToDevice();
+  m_elements.moveToDevice();
+  m_grids.moveToDevice();
+  m_gridScalars.moveToDevice();
+  m_faceNeighbors.moveToDevice();
+  m_shell.moveToDevice();
+
   vfield.gridAccel = m_gridAccel.visionarayAccel();
 
   dispatch();

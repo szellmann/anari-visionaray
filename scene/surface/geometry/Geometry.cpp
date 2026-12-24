@@ -103,7 +103,7 @@ void Geometry::finalize()
       vattributes[i].resize(sizeInBytes);
       vattributes[i].reset(m_attributes[i]->begin());
 
-      vgeom.primitiveAttributes[i].data = vattributes[i].devicePtr();
+      vgeom.primitiveAttributes[i].data = vattributes[i].moveToDevice();
       vgeom.primitiveAttributes[i].len = m_attributes[i]->size();
       vgeom.primitiveAttributes[i].typeInfo = getInfo(m_attributes[i]->elementType());
     }

@@ -58,10 +58,10 @@ void ISOSurface::finalize()
   m_isoSurface[0].field = m_field->visionaraySpatialField();
   m_isoSurface[0].bounds = m_field->bounds();
   m_isoSurface[0].numValues = m_isoValue->size();
-  m_isoSurface[0].values = m_values.devicePtr();
+  m_isoSurface[0].values = m_values.moveToDevice();
 
-  vgeom.primitives.data = m_isoSurface.devicePtr();
   vgeom.primitives.len = m_isoSurface.size();
+  vgeom.primitives.data = m_isoSurface.moveToDevice();
 
   m_BVH.update((const dco::ISOSurface *)vgeom.primitives.data,
                vgeom.primitives.len,

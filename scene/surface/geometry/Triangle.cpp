@@ -102,14 +102,14 @@ void Triangle::finalize()
     }
   }
 
-  vgeom.primitives.data = m_triangles.devicePtr();
   vgeom.primitives.len = m_triangles.size();
+  vgeom.primitives.data = m_triangles.moveToDevice();
 
   if (m_index) {
     vindex.resize(m_index->size());
     vindex.reset(m_index->beginAs<uint3>());
 
-    vgeom.index.data = vindex.devicePtr();
+    vgeom.index.data = vindex.moveToDevice();
     vgeom.index.len = m_index->size();
     vgeom.index.typeInfo = getInfo(m_index->elementType());
   }
@@ -118,7 +118,7 @@ void Triangle::finalize()
     vnormals.resize(m_vertexNormal->size());
     vnormals.reset(m_vertexNormal->beginAs<float3>());
 
-    vgeom.vertex.normal.data = vnormals.devicePtr();
+    vgeom.vertex.normal.data = vnormals.moveToDevice();
     vgeom.vertex.normal.len = m_vertexNormal->size();
     vgeom.vertex.normal.typeInfo = getInfo(m_vertexNormal->elementType());
   }
@@ -138,7 +138,7 @@ void Triangle::finalize()
           "unsupported type for 'vertex.tangent' on triangle geometry");
     }
 
-    vgeom.vertex.tangent.data = vtangents.devicePtr();
+    vgeom.vertex.tangent.data = vtangents.moveToDevice();
     vgeom.vertex.tangent.len = m_vertexTangent->size();
     vgeom.vertex.tangent.typeInfo = getInfo(m_vertexTangent->elementType());
   }
@@ -152,7 +152,7 @@ void Triangle::finalize()
       vattributes[i].resize(sizeInBytes);
       vattributes[i].reset(m_vertexAttributes[i]->begin());
 
-      vgeom.vertex.attributes[i].data = vattributes[i].devicePtr();
+      vgeom.vertex.attributes[i].data = vattributes[i].moveToDevice();
       vgeom.vertex.attributes[i].len = m_vertexAttributes[i]->size();
       vgeom.vertex.attributes[i].typeInfo
           = getInfo(m_vertexAttributes[i]->elementType());
@@ -164,7 +164,7 @@ void Triangle::finalize()
     fvnormals.resize(m_faceVaryingNormal->size());
     fvnormals.reset(m_faceVaryingNormal->beginAs<float3>());
 
-    vgeom.faceVarying.normal.data = fvnormals.devicePtr();
+    vgeom.faceVarying.normal.data = fvnormals.moveToDevice();
     vgeom.faceVarying.normal.len = m_faceVaryingNormal->size();
     vgeom.faceVarying.normal.typeInfo = getInfo(m_faceVaryingNormal->elementType());
   }
@@ -183,7 +183,7 @@ void Triangle::finalize()
           "unsupported type for 'faceVarying.tangent' on triangle geometry");
     }
 
-    vgeom.faceVarying.tangent.data = fvtangents.devicePtr();
+    vgeom.faceVarying.tangent.data = fvtangents.moveToDevice();
     vgeom.faceVarying.tangent.len = m_faceVaryingTangent->size();
     vgeom.faceVarying.tangent.typeInfo = getInfo(m_faceVaryingTangent->elementType());
   }
@@ -197,7 +197,7 @@ void Triangle::finalize()
       fvattributes[i].resize(sizeInBytes);
       fvattributes[i].reset(m_faceVaryingAttributes[i]->begin());
 
-      vgeom.faceVarying.attributes[i].data = fvattributes[i].devicePtr();
+      vgeom.faceVarying.attributes[i].data = fvattributes[i].moveToDevice();
       vgeom.faceVarying.attributes[i].len = m_faceVaryingAttributes[i]->size();
       vgeom.faceVarying.attributes[i].typeInfo
           = getInfo(m_faceVaryingAttributes[i]->elementType());

@@ -72,14 +72,14 @@ void Sphere::finalize()
     }
   }
 
-  vgeom.primitives.data = m_spheres.devicePtr();
   vgeom.primitives.len = m_spheres.size();
+  vgeom.primitives.data = m_spheres.moveToDevice();
 
   if (m_index) {
     vindex.resize(m_index->size());
     vindex.reset(m_index->beginAs<uint32_t>());
 
-    vgeom.index.data = vindex.devicePtr();
+    vgeom.index.data = vindex.moveToDevice();
     vgeom.index.len = m_index->size();
     vgeom.index.typeInfo = getInfo(m_index->elementType());
   }
@@ -93,7 +93,7 @@ void Sphere::finalize()
       vattributes[i].resize(sizeInBytes);
       vattributes[i].reset(m_vertexAttributes[i]->begin());
 
-      vgeom.vertex.attributes[i].data = vattributes[i].devicePtr();
+      vgeom.vertex.attributes[i].data = vattributes[i].moveToDevice();
       vgeom.vertex.attributes[i].len = m_vertexAttributes[i]->size();
       vgeom.vertex.attributes[i].typeInfo
           = getInfo(m_vertexAttributes[i]->elementType());
