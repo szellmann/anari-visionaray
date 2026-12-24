@@ -27,7 +27,7 @@ struct BezierCurve : public Geometry
   std::array<helium::IntrusivePtr<Array1D>, 5> m_vertexAttributes;
   float m_globalRadius{1.f};
 
-  HostDeviceArray<uint3> vindex{deviceState()};
+  HostDeviceArray<uint32_t> vindex{deviceState()};
   HostDeviceArray<uint8_t> vattributes[5]{
       deviceState(), deviceState(), deviceState(), deviceState(), deviceState()};
 };
