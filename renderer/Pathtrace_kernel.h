@@ -535,7 +535,8 @@ inline void renderPixelPathtrace(int x, int y,
                                  const dco::Camera &cam)
 {
   int pixelID = x + size.x * y;
-  Random rng(pixelID, rendererState.accumID);
+  // accumID restarts when the camera moves, but TAA needs new samples each frame
+  Random rng(pixelID, rendererState.taaEnabled ? frameID : rendererState.accumID);
   ScreenSample ss{x, y, frameID, size, rng};
   Ray ray;
   uint64_t clock_begin = cycleCounter();
