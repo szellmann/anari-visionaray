@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <tuple>
+#include <type_traits>
 // visionaray
 #include <visionaray/math/math.h>
 // ours
@@ -71,7 +72,8 @@ using ImageSamplerTexture = cuda_texture<vector<4, unorm<8>>, Dim>;
 #elif defined(WITH_HIP)
 using ImageSamplerTexture = hip_texture<vector<4, unorm<8>>, Dim>;
 #elif defined(WITH_OWL)
-using ImageSamplerTexture = DeviceTexture<vector<4, unorm<8>>, Dim>;
+using ImageSamplerTexture = std::conditional_t<Dim == 2,
+    OwlTexture2D, DeviceTexture<vector<4, unorm<8>>, Dim>>;
 #else
 using ImageSamplerTexture = texture<vector<4, unorm<8>>, Dim>;
 #endif
@@ -126,7 +128,11 @@ inline std::shared_ptr<ImageSamplerTexture<Dim>> imageSamplerTexture(
     tex.set_address_mode(i, wrapModes[i]);
 
 #if defined(WITH_OWL) && !defined(WITH_CUDA)
-  auto shared = std::make_shared<ImageSamplerTexture<Dim>>(tex, syncContext);
+  std::shared_ptr<ImageSamplerTexture<Dim>> shared;
+  if constexpr (Dim == 2)
+    shared = std::make_shared<OwlTexture2D>(tex);
+  else
+    shared = std::make_shared<ImageSamplerTexture<Dim>>(tex, syncContext);
 #elif defined(WITH_CUDA) || defined(WITH_HIP)
   auto shared = std::make_shared<ImageSamplerTexture<Dim>>(tex);
 #else

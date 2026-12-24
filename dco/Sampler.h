@@ -7,6 +7,7 @@
 #include "visionaray/texture/texture.h"
 // ours
 #include "dco/common.h"
+#include "dco/OwlTexture.h"
 
 namespace visionaray::dco {
 
@@ -33,7 +34,11 @@ struct Sampler
     hip_texture_ref<vector<4, unorm<8>>, 3> asImage3D;
 #else
     texture_ref<vector<4, unorm<8>>, 1> asImage1D;
+#ifdef WITH_OWL
+    OwlTexture2DRef asImage2D;
+#else
     texture_ref<vector<4, unorm<8>>, 2> asImage2D;
+#endif
     texture_ref<vector<4, unorm<8>>, 3> asImage3D;
 #endif
     struct {

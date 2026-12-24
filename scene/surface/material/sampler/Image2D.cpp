@@ -45,6 +45,8 @@ void Image2D::finalize()
   vsampler.asImage2D = cuda_texture_ref<vector<4, unorm<8>>, 2>(*vimage);
 #elif defined(WITH_HIP)
   vsampler.asImage2D = hip_texture_ref<vector<4, unorm<8>>, 2>(*vimage);
+#elif defined(WITH_OWL)
+  vsampler.asImage2D = vimage->ref();
 #else
   vsampler.asImage2D = texture_ref<vector<4, unorm<8>>, 2>(*vimage);
 #endif
