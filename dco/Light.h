@@ -416,13 +416,13 @@ struct Light
       inline LightSample sample(const float3 &refPoint, RNG &rng) const
       {
         CDFSample sample = sampleCDF(cdf.rows, cdf.lastCol, cdf.width, cdf.height, rng(), rng());
-        float invjacobian = cdf.width*cdf.height/float(4*M_PI);
-        float3 L = toWorld*float3(toPolar(float2(sample.x/float(cdf.width), sample.y/float(cdf.height))));
+        float3 dir = toPolar(sample.uv);
+        float3 L = toWorld*dir;
         LightSample ls;
         ls.Le  = radiance(L);
         ls.dir = L;
         ls.Nl = -L;
-        ls.pdf = sample.pdfx*sample.pdfy*invjacobian;
+        ls.pdf = sample.pdf*invJacobian(dir);
         ls.dist = FLT_MAX;
         return ls;
       }
@@ -437,18 +437,16 @@ struct Light
       inline float pdf(const Ray &ray, const float3 hitPos) const
       {
         float3 dir = toLocal*ray.dir;
-        float2 uv = toUV(dir);
-        CDFSample sample = sampleCDF(cdf.rows, cdf.lastCol,
-                                     cdf.width, cdf.height,
-                                     uv.x, uv.y);
-        float theta = acosf(clamp(dir.y, -1.0f, 1.0f));
-        float sinTheta = sinf(theta);
-        if (sinTheta != 0.f) {
-          return (sample.pdfx * sample.pdfy) * (cdf.width * cdf.height)
-              / (2.0f * constants::pi<float>() * constants::pi<float>() * sinTheta);
-        } else {
-          return 0.f;
-        }
+        return pdfCDF(cdf.rows, cdf.lastCol, cdf.width, cdf.height, toUV(dir))
+            * invJacobian(dir);
+      }
+
+      // Converts densities w.r.t. uv to solid angle
+      VSNRAY_FUNC
+      inline float invJacobian(const float3 localDir) const
+      {
+        float sinTheta = sqrtf(fmaxf(1.f - localDir.y*localDir.y, 1e-12f));
+        return 1.f / (2.f * constants::pi<float>() * constants::pi<float>() * sinTheta);
       }
 
     } asHDRI;

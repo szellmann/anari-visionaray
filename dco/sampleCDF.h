@@ -31,10 +31,8 @@ inline const float* upper_bound(const float* first, const float* last, const flo
 }
 
 struct CDFSample {
-  unsigned x; // column
-  unsigned y; // row
-  float pdfx;
-  float pdfy;
+  vec2f uv;
+  float pdf; // w.r.t. uv
 };
 
 VSNRAY_FUNC
@@ -88,10 +86,23 @@ inline CDFSample sampleCDF(const float *rows, const float *cols,
 {
   float row_pdf, col_pdf;
   unsigned x, y;
-  sample_cdf(rows, height, ry, &y, &row_pdf);
+  float fy = sample_cdf(rows, height, ry, &y, &row_pdf);
   y = max(min(y, height - 1), 0u);
-  sample_cdf(cols + y * width, width, rx, &x, &col_pdf);
-  return {x,y,col_pdf,row_pdf};
+  float fx = sample_cdf(cols + y * width, width, rx, &x, &col_pdf);
+  return {vec2f((x + fx) / width, (y + fy) / height), col_pdf * row_pdf * width * height};
+}
+
+// The density sampleCDF() picks uv with
+VSNRAY_FUNC
+inline float pdfCDF(const float *rows, const float *cols,
+                    unsigned width, unsigned height, vec2f uv)
+{
+  unsigned x = min(unsigned(uv.x * width), width - 1);
+  unsigned y = min(unsigned(uv.y * height), height - 1);
+  const float *row = cols + y * width;
+  float row_pdf = rows[y] - (y > 0 ? rows[y - 1] : 0.f);
+  float col_pdf = row[x] - (x > 0 ? row[x - 1] : 0.f);
+  return col_pdf * row_pdf * width * height;
 }
 
 } // namespace visionaray

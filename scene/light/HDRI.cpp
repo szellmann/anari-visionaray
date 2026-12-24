@@ -47,6 +47,20 @@ void makeCDF(const void *imgData, unsigned numComponents, int width, int height,
     }
   }
 
+  // The texture is filtered linearly, so bright texels spill over to their
+  // neighbors; use the average of the filtered texture over each texel
+  std::vector<float> filtered(width * height);
+  for (int y=0; y<height; ++y) {
+    for (int x=0; x<width; ++x) {
+      float sum = 0.f;
+      for (int j=-1; j<=1; ++j) {
+        const float *row = luminance.data() + clamp(y+j,0,height-1) * width;
+        sum += (row[(x+width-1)%width] + 6.f * row[x] + row[(x+1)%width]) * (j==0 ? 6.f : 1.f);
+      }
+      filtered[y*width+x] = sum / 64.f;
+    }
+  }
+
   // Build up CDF
   cdfRows.resize(width * height, 0.f);
   cdfLastCol.resize(height);
@@ -55,7 +69,7 @@ void makeCDF(const void *imgData, unsigned numComponents, int width, int height,
   for (int y=0; y<height; ++y) {
     // Scan each row
     size_t off = y * width;
-    scan(luminance.data() + off, luminance.data() + off + width, cdfRows.data() + off);
+    scan(filtered.data() + off, filtered.data() + off + width, cdfRows.data() + off);
     // Assemble the last column by filling with the last item of each row
     lastCol[y] = *(cdfRows.data() + off + width - 1);
     // Normalize the row
