@@ -31,6 +31,7 @@ struct ISOSurface : public Geometry
   helium::ChangeObserverPtr<Array1D> m_isoValue;
 
   HostDeviceArray<dco::ISOSurface> m_isoSurface{deviceState()};
+  HostDeviceArray<float> m_values{deviceState()};
 };
 
 } // namespace visionaray
