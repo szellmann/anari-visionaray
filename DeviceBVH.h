@@ -618,6 +618,7 @@ void DeviceBVH<P>::rebuildDeviceBVH2() {
     lbvh_builder builder;
 #endif
     m_deviceBVH2 = builder.build(DeviceBVH2{},dPrimitives,m_numPrimitives);
+    m_hostBVH2 = {}; // outdated, if there is one
 #if defined(WITH_CUDA)
     if (!attributes.devicePointer) {
       CUDA_SAFE_CALL(cudaFreeHost(dPrimitives));

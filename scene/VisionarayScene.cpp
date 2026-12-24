@@ -51,7 +51,10 @@ void VisionarayScene::commit()
     if (!m_worldBLSs.empty()) {
       unsigned flags = BVH_FLAG_PREFER_FAST_BUILD | BVH_FLAG_NO_STREAM_SYNCHRONIZE;
 #ifdef WITH_CUDA
-      flags &= ~BVH_FLAG_PREFER_FAST_BUILD;
+      // High quality for the first build only: that builder runs on the CPU
+      // and is too slow for scenes whose instances keep changing
+      if (m_worldTLS.lastUpdateTime() == 0)
+        flags &= ~BVH_FLAG_PREFER_FAST_BUILD;
 #endif
       m_worldTLS.update(m_worldBLSs.devicePtr(), m_worldBLSs.size(), flags);
     }
