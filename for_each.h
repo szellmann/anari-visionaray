@@ -175,7 +175,7 @@ namespace visionaray {
                   int32_t ymin, int32_t ymax,
                   Func func)
     {
-      dim3 blockSize = 64;
+      dim3 blockSize(8, 8);
       dim3 gridSize(
               div_up(xmax-xmin, (int)blockSize.x),
               div_up(ymax-ymin, (int)blockSize.y)
