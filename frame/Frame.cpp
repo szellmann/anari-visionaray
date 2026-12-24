@@ -299,7 +299,9 @@ void Frame::renderFrame()
       m_nextFrameReset = false;
     }
 
-    if (rend.rendererState.accumID < rend.sampleLimit()) {
+    const bool newSamples = rend.rendererState.accumID < rend.sampleLimit();
+
+    if (newSamples) {
       if (cam.type == dco::Camera::Pinhole) {
         rend.rendererState.currMV = cam.asPinholeCam.get_view_matrix();
         rend.rendererState.currPR = cam.asPinholeCam.get_proj_matrix();
@@ -319,7 +321,7 @@ void Frame::renderFrame()
       rend.rendererState.accumID++;
     }
 
-    if (m_renderer->visionarayRenderer().taa()) {
+    if (newSamples && m_renderer->visionarayRenderer().taa()) {
       // Update history texture
       taa.history.reset(taa.prevBuffer.devicePtr());
 #ifdef WITH_CUDA

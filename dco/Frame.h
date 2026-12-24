@@ -118,14 +118,12 @@ struct Frame
 
     PixelSample s;
 
+    if (accumBuffer)
+      s.color = accumBuffer[idx];
     if (taa.enabled) {
-      if (taa.currBuffer)
-        s.color = taa.currBuffer[idx];
       if (taa.currAlbedoBuffer)
         s.albedo = taa.currAlbedoBuffer[idx];
     } else {
-      if (accumBuffer)
-        s.color = accumBuffer[idx];
       if (albedoBuffer)
         s.albedo = albedoBuffer[idx];
     }
@@ -152,14 +150,20 @@ struct Frame
     const auto idx = y * size.x + x;
 
     if (taa.enabled) {
-      int2 prevID = int2(float2(x,y) + motionVecBuffer[idx].xy());
-      prevID = clamp(prevID, int2(0), int2(size)-int2(1));
-      const auto prevIdx = prevID.y * size.x + prevID.x;
+      int2 prevID = int2(floor(float2(x,y) + motionVecBuffer[idx].xy() + float2(0.5f)));
 
       float3 currAlbedo = taa.currAlbedoBuffer[idx];
-      float3 prevAlbedo = taa.prevAlbedoBuffer[prevIdx];
 
-      float albedoDiff = length(currAlbedo - prevAlbedo);
+      // At edges, jittered samples alternate between the surfaces; so only
+      // reject the history if the albedo isn't found in the neighborhood
+      float albedoDiff = FLT_MAX;
+      for (int j=-1; j<=1; ++j) {
+        for (int i=-1; i<=1; ++i) {
+          int2 nID = clamp(prevID + int2(i,j), int2(0), int2(size)-int2(1));
+          float3 prevAlbedo = taa.prevAlbedoBuffer[nID.y * size.x + nID.x];
+          albedoDiff = fminf(albedoDiff, length(currAlbedo - prevAlbedo));
+        }
+      }
 
       float alpha = taa.alpha;
 
@@ -175,6 +179,20 @@ struct Frame
 
       float2 texCoord((prevX+0.5f)/size.x, (prevY+0.5f)/size.y);
       float4 history = tex2D(taa.history, texCoord);
+
+      // Limit the history to the colors of the new samples in the neighborhood
+      // (with TAA, accumBuffer stores these)
+      float4 minColor(FLT_MAX), maxColor(-FLT_MAX);
+      for (int j=-1; j<=1; ++j) {
+        for (int i=-1; i<=1; ++i) {
+          int2 nID = clamp(int2(x+i,y+j), int2(0), int2(size)-int2(1));
+          float4 color = accumBuffer[nID.y * size.x + nID.x];
+          minColor = min(minColor, color);
+          maxColor = max(maxColor, color);
+        }
+      }
+      history = clamp(history, minColor, maxColor);
+
       taa.currBuffer[idx] = (1-alpha)*history + alpha*s.color;
       s.color = taa.currBuffer[idx];
     } else if (stochasticRendering) {
@@ -218,8 +236,8 @@ struct Frame
 
     if (motionVecBuffer)
       motionVecBuffer[idx] = s.motionVec;
-    if (taa.currBuffer)
-      taa.currBuffer[idx] = s.color;
+    if (taa.enabled)
+      accumBuffer[idx] = s.color;
     if (taa.currAlbedoBuffer)
       taa.currAlbedoBuffer[idx] = s.albedo;
 
