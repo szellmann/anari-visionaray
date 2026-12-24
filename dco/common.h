@@ -59,6 +59,10 @@ struct Ray : basic_ray<float>
     VolumeBounds = 0x200,
     GaussianFull = 0x400,
     GaussianResponse = 0x800,
+    // all kinds of surfaces/volumes
+    AnySurface = Triangle | Quad | Sphere | Cone | Cylinder | Curve |
+                 BezierCurve | ISOSurface,
+    AnyVolume = Volume | VolumeBounds | GaussianFull | GaussianResponse,
   };
   unsigned intersectionMask = (unsigned)All;
   float time{0.f};

@@ -2122,10 +2122,19 @@ inline HitRec intersectAll(
     Random &rng, unsigned bounceID, bool shadow,
     bool passTransmissive, float3 &transmittance)
 {
-  auto surface = intersectSurfaces<1>(
-      ray, onDevice, rng, worldID, shadow, passTransmissive, transmittance);
-  auto light   = intersectLights(ray, worldID, onDevice, bounceID/*, shadow*/);
-  auto volume  = sampleFreeFlightDistanceAllVolumes(ray, worldID, onDevice, rng/*, shadow*/);
+  const dco::World &world = onDevice.worlds[worldID];
+
+  hit_record<Ray, primitive<unsigned>> surface;
+  HitRecLight light;
+  dco::HitRecordVolume volume;
+
+  if (world.numSurfaces)
+    surface = intersectSurfaces<1>(
+        ray, onDevice, rng, worldID, shadow, passTransmissive, transmittance);
+  if (world.numLights)
+    light = intersectLights(ray, worldID, onDevice, bounceID/*, shadow*/);
+  if (world.numVolumes)
+    volume = sampleFreeFlightDistanceAllVolumes(ray, worldID, onDevice, rng/*, shadow*/);
 
   HitRec hr;
   // light-hit takes precedence over surface and volume (<=)

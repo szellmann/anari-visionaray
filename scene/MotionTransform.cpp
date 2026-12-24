@@ -45,6 +45,7 @@ void MotionTransform::visionarayInstanceUpdate()
 {
   vinstance.userID = m_id;
   vinstance.groupID = group()->visionarayScene().m_groupID;
+  vinstance.intersectionMask = group()->visionarayScene().intersectionMask();
 
   vinstance.theBVH = group()->visionarayScene().refBVH();
   vinstance.xfms = m_xfms.devicePtr();

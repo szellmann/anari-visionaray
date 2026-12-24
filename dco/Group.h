@@ -45,6 +45,10 @@ struct World
 {
   unsigned worldID;
 
+  // surfaces and volumes of all instances
+  unsigned numSurfaces;
+  unsigned numVolumes;
+
   // flat list of lights with instances associated
   LightRef *allLights;
 
@@ -61,6 +65,8 @@ inline World createWorld()
 {
   World world;
   world.worldID = UINT_MAX;
+  world.numSurfaces = 0u;
+  world.numVolumes = 0u;
   world.allLights = nullptr;
   world.numLights = 0u;
   world.hittableLights = nullptr;

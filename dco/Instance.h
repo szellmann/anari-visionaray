@@ -18,6 +18,8 @@ struct Instance
   unsigned instID;
   unsigned userID;
   unsigned groupID;
+  // what the group contains: Ray::AnySurface and/or Ray::AnyVolume
+  unsigned intersectionMask;
   Uniform uniformAttributes[5];
 #ifdef WITH_OWL
   // the group's BLASes
@@ -118,6 +120,9 @@ VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersect(
     const RayType &ray, const Instance &inst)
 {
+  if (!(ray.intersectionMask & inst.intersectionMask))
+    return {};
+
   mat3 affineInv;
   vec3 transInv;
 
