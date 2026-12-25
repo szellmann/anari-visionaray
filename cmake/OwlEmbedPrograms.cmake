@@ -36,6 +36,11 @@ function(vsnray_owl_embed_programs)
     target_compile_options(${ARG_OUTPUT_TARGET}_ptx PRIVATE
       $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda --expt-relaxed-constexpr>)
   else()
+    # With fakeOwl's Metal backend, device code may reorder and approximate
+    # floating point math (NaNs and infinities still work). The other
+    # backends ignore this
+    set(FAKE_OWL_METAL_RELAXED_MATH ON)
+
     set(embeddedFiles)
     set(deviceTargets)
     foreach(source ${ARG_SOURCES})
