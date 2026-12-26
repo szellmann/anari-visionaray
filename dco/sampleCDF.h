@@ -72,7 +72,8 @@ inline vec2f toUV(vec3f n)
 {
   vec2f uv;
 
-  uv.x = atan2f(float(n.x), float(n.z));
+  // atan2f(0,0) is NaN with relaxed math
+  uv.x = n.x == 0.f && n.z == 0.f ? 0.f : atan2f(float(n.x), float(n.z));
   uv.x = (uv.x + M_PI / 2.0f) / (M_PI * 2.0f) + M_PI * (28.670f / 360.0f);
 
   uv.y = clamp(float(acosf(n.y) / M_PI), .001f, .999f);
