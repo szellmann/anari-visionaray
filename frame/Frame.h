@@ -105,6 +105,8 @@ struct Frame : public helium::BaseFrame
 #else
     texture<float4, 2> history;
 #endif
+    uint2 size{0,0};
+    bool historyInvalid{true};
   } taa;
 
   helium::IntrusivePtr<Renderer> m_renderer;

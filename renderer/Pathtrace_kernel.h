@@ -13,6 +13,25 @@ VSNRAY_FUNC
 inline float safe_rcp(float f)
 { return f > 0.f ? 1.f/f : 0.f; }
 
+// Pixels that a world position (or, for the background, a direction) moved
+// since the last frame
+VSNRAY_FUNC
+inline float4 motionVector(const ScreenSample &ss,
+                           const RendererState &rendererState,
+                           const float3 &posOrDir,
+                           bool isDir = false)
+{
+  recti viewport{0,0,(int)ss.frameSize.x,(int)ss.frameSize.y};
+  mat4 prevMV = rendererState.prevMV, currMV = rendererState.currMV;
+  if (isDir) // infinitely far away, so the camera's position doesn't matter
+    prevMV.col3 = currMV.col3 = float4(0.f,0.f,0.f,1.f);
+
+  vec3 prevWP, currWP;
+  project(prevWP, posOrDir, prevMV, rendererState.prevPR, viewport);
+  project(currWP, posOrDir, currMV, rendererState.currPR, viewport);
+  return float4(prevWP.xy() - currWP.xy(), 0.f, 1.f);
+}
+
 struct ShadeState
 {
   float3 baseColor{0.f};
@@ -174,6 +193,12 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       emission = light.radiance(hitPos,ray.dir);
       misWeightNEE = 1.f;
 
+      if (bounceID == 0) {
+        result.motionVec = light.type == dco::Light::HDRI
+            ? motionVector(ss, rendererState, ray.dir, true)
+            : motionVector(ss, rendererState, hitPos);
+      }
+
       // Multiply by MIS weight:
       if (bounceID > 0) {
         float lightPDF = 0.f;
@@ -326,13 +351,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       result.Ns = sn;
       result.albedo = color;
 
-      // Compute motion vector; assume for now the hit was diffuse!
-      recti viewport{0,0,(int)ss.frameSize.x,(int)ss.frameSize.y};
-      vec3 prevWP, currWP;
-      project(prevWP, hitPos, rendererState.prevMV, rendererState.prevPR, viewport);
-      project(currWP, hitPos, rendererState.currMV, rendererState.currPR, viewport);
-
-      result.motionVec = float4(prevWP.xy() - currWP.xy(), 0.f, 1.f);
+      // Assume for now the hit was diffuse!
+      result.motionVec = motionVector(ss, rendererState, hitPos);
     }
 
     unsigned lightID
@@ -674,7 +694,7 @@ inline void renderPixelPathtrace(int x, int y,
     }
 
     accumColor += ps.color;
-    if (ps.depth < closestSample.depth) {
+    if (sampleID == 0 || ps.depth < closestSample.depth) {
       closestSample = ps;
     }
   }

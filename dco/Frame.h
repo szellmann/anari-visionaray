@@ -149,7 +149,13 @@ struct Frame
   {
     const auto idx = y * size.x + x;
 
-    if (taa.enabled) {
+    if (taa.enabled && accumID > 0) {
+      // Nothing moved: accumulate. The history counts as the 1/alpha samples
+      // it's roughly worth, for a smooth transition
+      float alpha = 1.f / (accumID + 1.f/taa.alpha);
+      taa.currBuffer[idx] = (1-alpha)*taa.prevBuffer[idx] + alpha*s.color;
+      s.color = taa.currBuffer[idx];
+    } else if (taa.enabled) {
       int2 prevID = int2(floor(float2(x,y) + motionVecBuffer[idx].xy() + float2(0.5f)));
 
       float3 currAlbedo = taa.currAlbedoBuffer[idx];
@@ -193,7 +199,9 @@ struct Frame
       }
       history = clamp(history, minColor, maxColor);
 
-      taa.currBuffer[idx] = (1-alpha)*history + alpha*s.color;
+      // Don't blend with rejected history, it might be NaN
+      taa.currBuffer[idx] = alpha == 1.f
+          ? s.color : (1-alpha)*history + alpha*s.color;
       s.color = taa.currBuffer[idx];
     } else if (stochasticRendering) {
       float alpha = 1.f / (accumID+1);
