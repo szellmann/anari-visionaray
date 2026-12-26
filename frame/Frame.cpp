@@ -332,6 +332,12 @@ void Frame::renderFrame()
       frame.taa.history = texture_ref<float4, 2>(taa.history);
 #endif
 
+      if (taa.historyInvalid)
+        frame.taa.alpha = 1.f;
+      taa.historyInvalid = false;
+
+      const int accumID = rend.rendererState.accumID-1; // of this frame
+
       // TAA pass
 #ifdef WITH_CUDA
       cuda::for_each(taa.stream, 0, size.x, 0, size.y,
@@ -342,7 +348,7 @@ void Frame::renderFrame()
 #endif
           [=] VSNRAY_GPU_FUNC (int x, int y) {
             frame.toneMap(
-                x, y, frame.accumSample(x, y, ~0, frame.pixelSample(x, y)));
+                x, y, frame.accumSample(x, y, accumID, frame.pixelSample(x, y)));
           });
 #ifdef WITH_CUDA
       CUDA_SAFE_CALL(cudaStreamSynchronize(taa.stream));
@@ -538,12 +544,16 @@ bool Frame::checkTAAReset()
   const bool taaJustDisabled
       = !m_renderer->visionarayRenderer().taa() && vframe.taa.enabled;
 
-  if (taaJustEnabled || taaEnabled && numPixels != taa.currBuffer.size() ||
+  const bool sizeChanged = vframe.size.x != taa.size.x || vframe.size.y != taa.size.y;
+
+  if (taaJustEnabled || taaEnabled && sizeChanged ||
       taaEnabled && alpha != vframe.taa.alpha) {
     vframe.taa.enabled = true;
     vframe.taa.alpha = alpha;
+    taa.historyInvalid = true;
 
-    if (numPixels != taa.currBuffer.size()) {
+    if (sizeChanged) {
+      taa.size = vframe.size;
       taa.currBuffer.resize(numPixels, vec4{0.f});
       taa.prevBuffer.resize(numPixels, vec4{0.f});
       taa.currAlbedoBuffer.resize(numPixels, vec3{0.f});
