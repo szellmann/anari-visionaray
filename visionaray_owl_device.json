@@ -153,6 +153,15 @@
           "description": "TAA weighting factor"
         },
         {
+          "name": "taaFilter",
+          "types": [
+            "ANARI_BOOL"
+          ],
+          "tags": [],
+          "default": false,
+          "description": "Toggle TAA with a-trous filter (also enables TAA)"
+        },
+        {
           "name": "useLightBVH",
           "types": [
             "ANARI_BOOL"

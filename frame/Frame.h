@@ -97,14 +97,17 @@ struct Frame : public helium::BaseFrame
     HostDeviceArray<float4> prevBuffer;
     HostDeviceArray<float3> currAlbedoBuffer;
     HostDeviceArray<float3> prevAlbedoBuffer;
+    HostDeviceArray<float4> currResolvedAlbedoBuffer;
+    HostDeviceArray<float4> prevResolvedAlbedoBuffer;
+    HostDeviceArray<float4> normalDepthBuffer;
+    HostDeviceArray<float4> filterBuffer0;
+    HostDeviceArray<float4> filterBuffer1;
+    texture_ref<float4, 2> history; // no copies, view the prev buffers
+    texture_ref<float4, 2> albedoHistory;
 #ifdef WITH_CUDA
-    cuda_texture<float4, 2> history;
-    cudaStream_t            stream;
+    cudaStream_t stream;
 #elif defined(WITH_HIP)
-    hip_texture<float4, 2> history;
-    hipStream_t            stream;
-#else
-    texture<float4, 2> history;
+    hipStream_t stream;
 #endif
     uint2 size{0,0};
     bool historyInvalid{true};

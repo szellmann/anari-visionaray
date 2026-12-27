@@ -5,6 +5,7 @@
 
 // visionaray
 #include "visionaray/detail/color_conversion.h"
+#include "visionaray/texture/texture.h"
 // ours
 #include "dco/common.h"
 
@@ -99,17 +100,22 @@ struct Frame
   struct {
     bool enabled;
     float alpha;
+    int accumID;
     float4 *currBuffer;
     float4 *prevBuffer;
     float3 *currAlbedoBuffer;
     float3 *prevAlbedoBuffer;
-#ifdef WITH_CUDA
-    cuda_texture_ref<float4, 2> history;
-#elif defined(WITH_HIP)
-    hip_texture_ref<float4, 2> history;
-#else
+    // For the a-trous filter; albedo is resolved like color, so that dividing
+    // by it also works at edges
+    int filterLevels;
+    float filterSigma;
+    float4 *currResolvedAlbedoBuffer;
+    float4 *prevResolvedAlbedoBuffer;
+    float4 *normalDepthBuffer;
+    float4 *filterBuffers[2];
+    // Not hardware textures, these don't support CardinalSpline
     texture_ref<float4, 2> history;
-#endif
+    texture_ref<float4, 2> albedoHistory;
   } taa;
 
   VSNRAY_FUNC
@@ -156,6 +162,10 @@ struct Frame
       float alpha = 1.f / (accumID + 1.f/taa.alpha);
       taa.currBuffer[idx] = (1-alpha)*taa.prevBuffer[idx] + alpha*s.color;
       s.color = taa.currBuffer[idx];
+      if (taa.filterLevels > 0) {
+        taa.currResolvedAlbedoBuffer[idx] = (1-alpha)*taa.prevResolvedAlbedoBuffer[idx]
+            + alpha*float4(taa.currAlbedoBuffer[idx],1.f);
+      }
     } else if (taa.enabled) {
       int2 prevID = int2(floor(float2(x,y) + motionVecBuffer[idx].xy() + float2(0.5f)));
 
@@ -204,6 +214,22 @@ struct Frame
       taa.currBuffer[idx] = alpha == 1.f
           ? s.color : (1-alpha)*history + alpha*s.color;
       s.color = taa.currBuffer[idx];
+
+      if (taa.filterLevels > 0) {
+        float4 minAlbedo(FLT_MAX), maxAlbedo(-FLT_MAX);
+        for (int j=-1; j<=1; ++j) {
+          for (int i=-1; i<=1; ++i) {
+            int2 nID = clamp(int2(x+i,y+j), int2(0), int2(size)-int2(1));
+            float4 albedo(taa.currAlbedoBuffer[nID.y * size.x + nID.x],1.f);
+            minAlbedo = min(minAlbedo, albedo);
+            maxAlbedo = max(maxAlbedo, albedo);
+          }
+        }
+        float4 albedoHistory = clamp(
+            tex2D(taa.albedoHistory, texCoord), minAlbedo, maxAlbedo);
+        taa.currResolvedAlbedoBuffer[idx]
+            = (1-alpha)*albedoHistory + alpha*float4(currAlbedo,1.f);
+      }
     } else if (stochasticRendering) {
       float alpha = 1.f / (accumID+1);
       // Don't blend with the old value on reset, it might be NaN
@@ -213,6 +239,78 @@ struct Frame
     }
 
     return s;
+  }
+
+  VSNRAY_FUNC
+  inline float4 filterAlbedo(int x, int y) const
+  {
+    float4 albedo = taa.currResolvedAlbedoBuffer[y * size.x + x];
+    return float4(max(albedo.xyz(), float3(.02f)), 1.f);
+  }
+
+  // One level of an edge-avoiding a-trous filter (Dammertz et al. 2010), on
+  // colors divided by albedo
+  VSNRAY_FUNC
+  inline float4 filterSample(int x, int y, int level) const
+  {
+    const float4 *in = taa.filterBuffers[level & 1];
+    const auto idx = y * size.x + x;
+    const float4 color = in[idx];
+    const float4 nd = taa.normalDepthBuffer[idx];
+
+    if (nd.w >= 1e30f) // background
+      return color;
+
+    auto inside = [&](int X, int Y) {
+      return X >= 0 && Y >= 0 && X < (int)size.x && Y < (int)size.y;
+    };
+
+    // Depth slope (the smaller one, to ignore edges), and local brightness
+    float2 slope(FLT_MAX);
+    float brightness = 0.f, sumB = 0.f;
+    for (int j=-1; j<=1; ++j) {
+      for (int i=-1; i<=1; ++i) {
+        if (!inside(x+i,y+j)) continue;
+        const auto nID = (y+j) * size.x + x+i;
+        const float depth = taa.normalDepthBuffer[nID].w;
+        if (depth >= 1e30f) continue;
+        if (i != 0 && j == 0) slope.x = fminf(slope.x, fabsf(depth-nd.w));
+        if (i == 0 && j != 0) slope.y = fminf(slope.y, fabsf(depth-nd.w));
+        const float w = (2-abs(i)) * (2-abs(j));
+        brightness += w * rgb_to_luminance(in[nID].xyz());
+        sumB += w;
+      }
+    }
+    if (slope.x == FLT_MAX) slope.x = 0.f;
+    if (slope.y == FLT_MAX) slope.y = 0.f;
+
+    const float sigma = taa.filterSigma * brightness/sumB + 1e-4f;
+    const float luminance = rgb_to_luminance(color.xyz());
+    const int step = 1<<level;
+
+    const float kernel[3] = {1.f, 2.f/3.f, 1.f/6.f}; // B3 spline
+
+    float3 sum = color.xyz();
+    float sumW = 1.f;
+    for (int j=-2; j<=2; ++j) {
+      for (int i=-2; i<=2; ++i) {
+        if ((i == 0 && j == 0) || !inside(x+i*step,y+j*step)) continue;
+        const auto nID = (y+j*step) * size.x + x+i*step;
+        const float4 c = in[nID];
+        const float4 n = taa.normalDepthBuffer[nID];
+        if (n.w >= 1e30f) continue;
+        const float maxDepthDiff
+            = 2.f * step * (slope.x*abs(i) + slope.y*abs(j)) + 1e-3f*nd.w;
+        const float w = kernel[abs(i)] * kernel[abs(j)]
+            * expf(-fabsf(rgb_to_luminance(c.xyz())-luminance) / sigma
+                   -fabsf(n.w-nd.w) / maxDepthDiff
+                   -16.f * fmaxf(0.f, 1.f-dot(n.xyz(),nd.xyz())));
+        if (!(w > 0.f)) continue; // or NaN
+        sum += w * c.xyz();
+        sumW += w;
+      }
+    }
+    return float4(sum/sumW, color.w);
   }
 
   VSNRAY_FUNC
@@ -238,6 +336,30 @@ struct Frame
     }
   }
 
+  // TAA runs after rendering: pass 0 resolves the new samples, the others are
+  // the levels of the a-trous filter. Only the displayed image is filtered,
+  // not the history, so that accumulation converges
+  VSNRAY_FUNC
+  inline void taaPass(int x, int y, int pass) const
+  {
+    PixelSample s;
+    if (pass == 0)
+      s = accumSample(x, y, taa.accumID, pixelSample(x, y));
+    else
+      s.color = filterSample(x, y, pass-1);
+
+    if (taa.filterLevels > 0) {
+      if (pass == 0)
+        s.color = s.color / filterAlbedo(x, y);
+      if (pass < taa.filterLevels) {
+        taa.filterBuffers[pass & 1][y * size.x + x] = s.color;
+        return;
+      }
+      s.color = s.color * filterAlbedo(x, y);
+    }
+    toneMap(x, y, s);
+  }
+
   VSNRAY_FUNC
   inline void fillGBuffer(int x, int y, int accumID, PixelSample s) const
   {
@@ -249,6 +371,11 @@ struct Frame
       accumBuffer[idx] = s.color;
     if (taa.currAlbedoBuffer)
       taa.currAlbedoBuffer[idx] = s.albedo;
+    if (taa.enabled && taa.filterLevels > 0) {
+      const bool background = max_element(s.albedo) <= 0.f; // or a light
+      taa.normalDepthBuffer[idx]
+          = background ? float4(0.f,0.f,0.f,1e31f) : float4(s.Ns,s.depth);
+    }
 
     // for the remaining values, only update if
     // depth is closer than the previous sample

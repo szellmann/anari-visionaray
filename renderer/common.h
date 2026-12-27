@@ -69,6 +69,7 @@ struct RendererState
   // TAA
   bool taaEnabled{false};
   float taaAlpha{0.3f};
+  bool taaFilter{false};
   mat4 prevMV{mat4::identity()};
   mat4 prevPR{mat4::identity()};
   mat4 currMV{mat4::identity()};
@@ -100,6 +101,7 @@ struct OwlLaunchParams
   dco::Camera cam;
   unsigned worldID;
   int frameID;
+  int taaPass;
 };
 #endif
 

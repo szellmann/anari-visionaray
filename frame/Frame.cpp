@@ -34,7 +34,7 @@ void *mapHostDeviceArray(Array &arr, bool onDevice=false)
 
 Frame::Frame(VisionarayGlobalState *s)
   : helium::BaseFrame(s),
-    taa{false, s, s, s, s}
+    taa{false, s, s, s, s, s, s, s, s, s}
 {
   vframe = dco::createFrame();
   vframe.frameID = deviceState()->dcos.frames.alloc(vframe);
@@ -331,32 +331,41 @@ void Frame::renderFrame()
     if (newSamples && m_renderer->visionarayRenderer().taa()) {
       // Update history texture
       taa.history.reset(taa.prevBuffer.devicePtr());
-#ifdef WITH_CUDA
-      frame.taa.history = cuda_texture_ref<float4, 2>(taa.history);
-#elif defined(WITH_HIP)
-      frame.taa.history = hip_texture_ref<float4, 2>(taa.history);
-#else
-      frame.taa.history = texture_ref<float4, 2>(taa.history);
-#endif
+
+      frame.taa.accumID = rend.rendererState.accumID-1; // of this frame
+
+      // The noise decreases while accumulating, so filter less; and fade out
+      // completely, so the final image is purely accumulated
+      const int fadeFrames = std::min(rend.sampleLimit(), 512) - 1;
+      if (frame.taa.accumID > 0 && frame.taa.accumID >= fadeFrames)
+        frame.taa.filterLevels = 0;
+      frame.taa.filterSigma = .6f * (1.f - frame.taa.accumID/fmaxf(1.f, fadeFrames))
+          / sqrtf(1.f + frame.taa.accumID*frame.taa.alpha);
+
+      const int filterLevels = frame.taa.filterLevels;
+      if (filterLevels > 0)
+        taa.albedoHistory.reset(taa.prevResolvedAlbedoBuffer.devicePtr());
+      frame.taa.history = taa.history;
+      frame.taa.albedoHistory = taa.albedoHistory;
 
       if (taa.historyInvalid)
         frame.taa.alpha = 1.f;
       taa.historyInvalid = false;
 
-      const int accumID = rend.rendererState.accumID-1; // of this frame
-
-      // TAA pass
-#ifdef WITH_CUDA
-      cuda::for_each(taa.stream, 0, size.x, 0, size.y,
-#elif WITH_HIP
-      hip::for_each(taa.stream, 0, size.x, 0, size.y,
+      for (int pass=0; pass<=filterLevels; ++pass) {
+#ifdef WITH_OWL
+        rend.taaPass(frame, pass);
 #else
-      parallel::for_each(state->syncContext->threadPool, 0, size.x, 0, size.y,
+#ifdef WITH_CUDA
+        cuda::for_each(taa.stream, 0, size.x, 0, size.y,
+#elif WITH_HIP
+        hip::for_each(taa.stream, 0, size.x, 0, size.y,
+#else
+        parallel::for_each(state->syncContext->threadPool, 0, size.x, 0, size.y,
 #endif
-          [=] VSNRAY_GPU_FUNC (int x, int y) {
-            frame.toneMap(
-                x, y, frame.accumSample(x, y, accumID, frame.pixelSample(x, y)));
-          });
+            [=] VSNRAY_GPU_FUNC (int x, int y) { frame.taaPass(x, y, pass); });
+#endif
+      }
 #ifdef WITH_CUDA
       CUDA_SAFE_CALL(cudaStreamSynchronize(taa.stream));
 #elif defined(WITH_HIP)
@@ -374,6 +383,13 @@ void Frame::renderFrame()
                                      sizeof(taa.currAlbedoBuffer[0])
                                         * taa.currAlbedoBuffer.size(),
                                      cudaMemcpyDefault, state->syncContext->copyStream));
+      if (filterLevels > 0) {
+        CUDA_SAFE_CALL(cudaMemcpyAsync(taa.prevResolvedAlbedoBuffer.devicePtr(),
+                                       taa.currResolvedAlbedoBuffer.devicePtr(),
+                                       sizeof(taa.currResolvedAlbedoBuffer[0])
+                                          * taa.currResolvedAlbedoBuffer.size(),
+                                       cudaMemcpyDefault, state->syncContext->copyStream));
+      }
       CUDA_SAFE_CALL(cudaStreamSynchronize(state->syncContext->copyStream));
 #elif defined(WITH_HIP)
       HIP_SAFE_CALL(hipMemcpyAsync(taa.prevBuffer.devicePtr(),
@@ -385,12 +401,25 @@ void Frame::renderFrame()
                                    sizeof(taa.currAlbedoBuffer[0])
                                       * taa.currAlbedoBuffer.size(),
                                    hipMemcpyDefault, state->syncContext->copyStream));
+      if (filterLevels > 0) {
+        HIP_SAFE_CALL(hipMemcpyAsync(taa.prevResolvedAlbedoBuffer.devicePtr(),
+                                     taa.currResolvedAlbedoBuffer.devicePtr(),
+                                     sizeof(taa.currResolvedAlbedoBuffer[0])
+                                        * taa.currResolvedAlbedoBuffer.size(),
+                                     hipMemcpyDefault, state->syncContext->copyStream));
+      }
       HIP_SAFE_CALL(hipStreamSynchronize(state->syncContext->copyStream));
 #else
       memcpy(taa.prevBuffer.devicePtr(), taa.currBuffer.devicePtr(),
           sizeof(taa.currBuffer[0]) * taa.currBuffer.size());
       memcpy(taa.prevAlbedoBuffer.devicePtr(), taa.currAlbedoBuffer.devicePtr(),
           sizeof(taa.currAlbedoBuffer[0]) * taa.currAlbedoBuffer.size());
+      if (filterLevels > 0) {
+        memcpy(taa.prevResolvedAlbedoBuffer.devicePtr(),
+            taa.currResolvedAlbedoBuffer.devicePtr(),
+            sizeof(taa.currResolvedAlbedoBuffer[0])
+                * taa.currResolvedAlbedoBuffer.size());
+      }
 #endif
     }
 
@@ -543,6 +572,10 @@ bool Frame::checkTAAReset()
   const auto numPixels = vframe.size.x * vframe.size.y;
   const float alpha = m_renderer->visionarayRenderer().rendererState.taaAlpha;
 
+  // Five levels with a 5x5 kernel, like SVGF
+  const int filterLevels
+      = m_renderer->visionarayRenderer().rendererState.taaFilter ? 5 : 0;
+
   const bool taaEnabled = m_renderer->visionarayRenderer().taa();
 
   const bool taaJustEnabled
@@ -554,9 +587,11 @@ bool Frame::checkTAAReset()
   const bool sizeChanged = vframe.size.x != taa.size.x || vframe.size.y != taa.size.y;
 
   if (taaJustEnabled || taaEnabled && sizeChanged ||
-      taaEnabled && alpha != vframe.taa.alpha) {
+      taaEnabled && alpha != vframe.taa.alpha ||
+      taaEnabled && filterLevels != vframe.taa.filterLevels) {
     vframe.taa.enabled = true;
     vframe.taa.alpha = alpha;
+    vframe.taa.filterLevels = filterLevels;
     taa.historyInvalid = true;
 
     if (sizeChanged) {
@@ -566,27 +601,36 @@ bool Frame::checkTAAReset()
       taa.currAlbedoBuffer.resize(numPixels, vec3{0.f});
       taa.prevAlbedoBuffer.resize(numPixels, vec3{0.f});
 
-#if defined(WITH_CUDA) || defined(WITH_HIP)
-      texture<float4, 2> historyTex(vframe.size.x, vframe.size.y);
-#else
-      taa.history = texture<float4, 2>(vframe.size.x, vframe.size.y);
-      auto &historyTex = taa.history;
-#endif
-      historyTex.set_filter_mode(CardinalSpline);
-      //historyTex.set_filter_mode(Nearest);
-      //historyTex.set_filter_mode(Linear);
-      historyTex.set_address_mode(Clamp);
-      historyTex.set_normalized_coords(true);
-#ifdef WITH_CUDA
-      taa.history = cuda_texture<float4, 2>(historyTex);
-#elif defined(WITH_HIP)
-      taa.history = hip_texture<float4, 2>(historyTex);
-#endif
+      auto initHistory = [&](auto &history) {
+        history = texture_ref<float4, 2>(vframe.size.x, vframe.size.y);
+        history.set_filter_mode(CardinalSpline);
+        //history.set_filter_mode(Nearest);
+        //history.set_filter_mode(Linear);
+        history.set_address_mode(Clamp);
+        history.set_normalized_coords(true);
+      };
+      initHistory(taa.history);
+      initHistory(taa.albedoHistory);
 
       vframe.taa.currBuffer = taa.currBuffer.devicePtr();
       vframe.taa.prevBuffer = taa.prevBuffer.devicePtr();
       vframe.taa.currAlbedoBuffer = taa.currAlbedoBuffer.devicePtr();
       vframe.taa.prevAlbedoBuffer = taa.prevAlbedoBuffer.devicePtr();
+    }
+
+    const size_t filterSize = filterLevels > 0 ? numPixels : 0;
+    if (filterSize != taa.normalDepthBuffer.size()) {
+      taa.currResolvedAlbedoBuffer.resize(filterSize, vec4{0.f});
+      taa.prevResolvedAlbedoBuffer.resize(filterSize, vec4{0.f});
+      taa.normalDepthBuffer.resize(filterSize, vec4{0.f});
+      taa.filterBuffer0.resize(filterSize, vec4{0.f});
+      taa.filterBuffer1.resize(filterSize, vec4{0.f});
+
+      vframe.taa.currResolvedAlbedoBuffer = taa.currResolvedAlbedoBuffer.devicePtr();
+      vframe.taa.prevResolvedAlbedoBuffer = taa.prevResolvedAlbedoBuffer.devicePtr();
+      vframe.taa.normalDepthBuffer = taa.normalDepthBuffer.devicePtr();
+      vframe.taa.filterBuffers[0] = taa.filterBuffer0.devicePtr();
+      vframe.taa.filterBuffers[1] = taa.filterBuffer1.devicePtr();
     }
     return true;
   } else if (taaJustDisabled) {

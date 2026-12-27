@@ -27,6 +27,10 @@ struct VisionarayRenderer
                    VisionarayGlobalState *state,
                    unsigned worldID, int frameID);
 
+#ifdef WITH_OWL
+  void taaPass(const dco::Frame &frame, int pass);
+#endif
+
   VSNRAY_FUNC
   constexpr bool stochasticRendering() const {
     if (type == Raycast) {
