@@ -27,11 +27,11 @@ struct OwlRenderPrograms
   OWLRayGen rayGen{nullptr};
   OWLParams params{nullptr};
 
-  explicit OwlRenderPrograms(const char *ptx)
+  OwlRenderPrograms(const char *ptx, const char *rayGenName)
   {
     OWLContext context = owlDeviceContext();
     module = owlModuleCreate(context, ptx);
-    rayGen = owlRayGenCreate(context, module, "renderFrame", 0, nullptr, 0);
+    rayGen = owlRayGenCreate(context, module, rayGenName, 0, nullptr, 0);
     OWLVarDecl vars[] = {
       { "params", OWL_USER_TYPE(OwlLaunchParams), 0 },
       { nullptr }
@@ -68,10 +68,14 @@ void VisionarayRenderer::renderFrame(const dco::Frame &frame,
   OwlLaunchParams lp{state->onDevice, rendererState, frame, cam, worldID, frameID};
   std::unique_lock<std::mutex> l(owlRenderMutex());
   if (type == Raycast) {
-    static OwlRenderPrograms raycast(Raycast_optix_ptx);
+    static OwlRenderPrograms raycast(Raycast_optix_ptx, "renderFrame");
+    if (frame.lightTiles) {
+      static OwlRenderPrograms lightTiles(Raycast_optix_ptx, "renderLightTiles");
+      lightTiles.launch(dco::LightTile::count(size), lp);
+    }
     raycast.launch(size, lp);
   } else if (type == Pathtrace) {
-    static OwlRenderPrograms pathtrace(Pathtrace_optix_ptx);
+    static OwlRenderPrograms pathtrace(Pathtrace_optix_ptx, "renderFrame");
     pathtrace.launch(size, lp);
   }
   return;
@@ -82,6 +86,11 @@ void VisionarayRenderer::renderFrame(const dco::Frame &frame,
   DevicePointer<dco::Frame> framePtr(&frame);
   DevicePointer<dco::Camera> camPtr(&cam);
   if (type == Raycast) {
+    if (frame.lightTiles) {
+      asRaycast.renderLightTiles(
+          onDevicePtr, rendererStatePtr, framePtr, camPtr, size,
+          state->syncContext, worldID);
+    }
     asRaycast.renderFrame(
         onDevicePtr, rendererStatePtr, framePtr, camPtr, size,
         state->syncContext, worldID, frameID);

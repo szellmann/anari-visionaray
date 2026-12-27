@@ -2116,31 +2116,86 @@ inline float pickLightPDF(
   return pdf;
 }
 
-// If the lights below a node of the light BVH can be shaded as one point light
+// If the lights below a node of the light BVH can be shaded as one point light,
+// for positions in the box
 VSNRAY_FUNC
 inline bool canMergeLights(
-    const dco::LightAccel &accel, unsigned nodeID, const float3 &pos)
+    const dco::LightAccel &accel, unsigned nodeID, const aabb &box)
 {
   const dco::LightCluster &cluster = accel.clusters[nodeID];
   if (cluster.hasSpot)
     return false;
 
   // The lights must be close together compared to their distance, and none of
-  // them much closer to the position than their center
+  // them much closer to the box than their center
   const aabb bounds = accel.bvh.node(nodeID).get_bounds();
-  const float3 closest = clamp(pos, bounds.min, bounds.max);
-  const float d2 = norm2(cluster.position-pos);
-  return cluster.variance < .01f*d2 && norm2(closest-pos) > .25f*d2;
+  const float3 gap = max(float3(0.f), max(bounds.min-box.max, box.min-bounds.max));
+  const float3 closest = clamp(cluster.position, box.min, box.max);
+  const float d2 = norm2(cluster.position-closest);
+  return cluster.variance < .01f*d2 && norm2(gap) > .25f*d2;
+}
+
+// The lights below a node of the light BVH as one point light
+VSNRAY_FUNC
+inline LightSample mergeLights(const dco::LightCluster &cluster, const float3 &pos)
+{
+  LightSample ls;
+  ls.dir = cluster.position-pos;
+  ls.dist = length(ls.dir);
+  ls.Le = cluster.intensity
+      * sqrtf(dot(ls.dir, cluster.falloff*ls.dir)) / (norm2(ls.dir)*ls.dist);
+  ls.pdf = 1.f;
+  return ls;
+}
+
+// Fills the tile with the lights for positions inside its bounds
+VSNRAY_FUNC
+inline void gatherLights(const dco::World &world, dco::LightTile &tile)
+{
+  const dco::LightAccel &accel = world.lightAccel;
+  unsigned n = 0;
+  for (; n<accel.numInfiniteLights && n<dco::LightTile::MaxLights; ++n)
+    tile.lights[n] = accel.infiniteLights[n];
+
+  unsigned nodeID = 0;
+  do {
+    const bvh_node &node = accel.bvh.node(nodeID);
+    const bool isLeaf = node.is_leaf();
+    if (!isLeaf && !canMergeLights(accel, nodeID, tile.bounds)) {
+      nodeID = node.get_child(0);
+      continue;
+    }
+    if (n == dco::LightTile::MaxLights) {
+      tile.bounds.invalidate();
+      break;
+    }
+    tile.lights[n++] = isLeaf
+        ? accel.bvh.primitive(node.get_first_primitive()).lightID
+        : nodeID | dco::LightTile::NodeBit;
+    nodeID = accel.clusters[nodeID].next;
+  } while (nodeID != 0);
+  tile.numLights = n;
 }
 
 // Calls func(LightSample) for all lights; with a valid light accel, distant
-// groups of lights count as one
+// groups of lights count as one. The tile is optional
 template <typename Func>
 VSNRAY_FUNC
 inline void forEachLight(const DeviceObjectRegistry &onDevice,
-    const dco::World &world, const float3 &pos, Random &rnd, Func func)
+    const dco::World &world, const dco::LightTile *tile, const float3 &pos,
+    Random &rnd, Func func)
 {
   const dco::LightAccel &accel = world.lightAccel;
+
+  if (tile && tile->bounds.contains(pos)) {
+    for (unsigned i=0; i<tile->numLights; ++i) {
+      const unsigned id = tile->lights[i];
+      func(id & dco::LightTile::NodeBit
+          ? mergeLights(accel.clusters[id & ~dco::LightTile::NodeBit], pos)
+          : sampleLight(onDevice, world.allLights[id], pos, rnd));
+    }
+    return;
+  }
 
   if (!accel.isValid()) {
     for (unsigned lightID=0; lightID<world.numLights; ++lightID)
@@ -2160,12 +2215,8 @@ inline void forEachLight(const DeviceObjectRegistry &onDevice,
       const dco::LightCluster &cluster = accel.clusters[nodeID];
       if (node.is_leaf()) {
         lightID = accel.bvh.primitive(node.get_first_primitive()).lightID;
-      } else if (canMergeLights(accel, nodeID, pos)) {
-        ls.dir = cluster.position-pos;
-        ls.dist = length(ls.dir);
-        ls.Le = cluster.intensity
-            * sqrtf(dot(ls.dir, cluster.falloff*ls.dir)) / (norm2(ls.dir)*ls.dist);
-        ls.pdf = 1.f;
+      } else if (canMergeLights(accel, nodeID, aabb(pos,pos))) {
+        ls = mergeLights(cluster, pos);
       } else {
         nodeID = node.get_child(0);
         continue;

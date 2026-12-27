@@ -28,4 +28,27 @@ void VisionarayRendererRaycast::renderFrame(DevicePointer<DeviceObjectRegistry> 
       });
 }
 
+void VisionarayRendererRaycast::renderLightTiles(
+    DevicePointer<DeviceObjectRegistry> onDevicePtr,
+    DevicePointer<RendererState> rendererStatePtr,
+    DevicePointer<dco::Frame> framePtr,
+    DevicePointer<dco::Camera> camPtr,
+    uint2 size,
+    SyncContext::SP syncContext,
+    unsigned worldID)
+{
+  const uint2 numTiles = dco::LightTile::count(size);
+#ifdef WITH_CUDA
+  cuda::for_each(syncContext->renderingStream, 0, numTiles.x, 0, numTiles.y,
+#elif defined(WITH_HIP)
+  hip::for_each(syncContext->renderingStream, 0, numTiles.x, 0, numTiles.y,
+#else
+  parallel::for_each(syncContext->threadPool, 0, numTiles.x, 0, numTiles.y,
+#endif
+      [=] VSNRAY_GPU_FUNC (int x, int y) {
+        renderLightTile(x, y, size, worldID,
+                        *onDevicePtr, *rendererStatePtr, *framePtr, *camPtr);
+      });
+}
+
 } // namespace visionaray

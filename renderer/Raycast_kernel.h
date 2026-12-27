@@ -10,7 +10,8 @@ namespace visionaray {
 
 VSNRAY_FUNC
 inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
-    const DeviceObjectRegistry &onDevice, const RendererState &rendererState)
+    const DeviceObjectRegistry &onDevice, const RendererState &rendererState,
+                                const dco::LightTile *lightTile)
 {
   float4 bgColor = rendererState.bgColor;
   if (rendererState.bgImage.width())
@@ -87,7 +88,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     if (rendererState.renderMode == RenderMode::Default) {
       float3 viewDir = -ray.dir;
       auto safe_rcp = [](float f) { return f > 0.f ? 1.f/f : 0.f; };
-      forEachLight(onDevice, world, hitPos, ss.random, [&](const LightSample &ls) {
+      forEachLight(onDevice, world, lightTile, hitPos, ss.random, [&](const LightSample &ls) {
         float3 lightDir = normalize(ls.dir);
         const float NdotL = fmaxf(0.f,dot(sn,lightDir));
 
@@ -263,6 +264,49 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
 }
 
 
+// Gathers the lights for the surfaces that are visible in tile (tx,ty)
+VSNRAY_FUNC
+inline void renderLightTile(int tx, int ty,
+                            uint2 size,
+                            unsigned worldID,
+                            const DeviceObjectRegistry &onDevice,
+                            const RendererState &rendererState,
+                            const dco::Frame &frame,
+                            const dco::Camera &cam)
+{
+  constexpr int tileSize = dco::LightTile::Size;
+  dco::LightTile &tile
+      = frame.lightTiles[ty * dco::LightTile::count(size).x + tx];
+
+  aabb bounds;
+  bounds.invalidate();
+
+  const dco::World &world = onDevice.worlds[worldID];
+  if (world.numSurfaces) {
+    Random rnd(tx, ty);
+    // every other pixel; if others don't hit inside the box, they walk the BVH
+    for (int y=ty*tileSize; y<min((ty+1)*tileSize,int(size.y)); y+=2) {
+      for (int x=tx*tileSize; x<min((tx+1)*tileSize,int(size.x)); x+=2) {
+        Ray ray = cam.primary_ray(
+            rnd, float(x), float(y), float(size.x), float(size.y));
+        ray = clipRay(ray, rendererState.clipPlanes, rendererState.numClipPlanes);
+        auto hr = intersectSurfaces(ray, onDevice.TLSs[worldID], /*shadow:*/false);
+        if (hr.hit)
+          bounds.insert(ray.ori + hr.t * ray.dir);
+      }
+    }
+  }
+
+  tile.bounds = bounds;
+  tile.numLights = 0;
+  if (bounds.valid()) {
+    // room for the pixels in between
+    const float3 margin = bounds.size() * .1f;
+    tile.bounds = aabb(bounds.min-margin, bounds.max+margin);
+    gatherLights(world, tile);
+  }
+}
+
 // Renders pixel (x,y); called once per pixel, from the renderer's
 // for_each loop or from an OptiX raygen program
 VSNRAY_FUNC
@@ -277,6 +321,12 @@ inline void renderPixelRaycast(int x, int y,
 {
   ScreenSample ss{x, y, frameID, size, {/*no RNG*/}};
   Ray ray;
+
+  const dco::LightTile *lightTile = nullptr;
+  if (frame.lightTiles) {
+    lightTile = &frame.lightTiles[y/dco::LightTile::Size
+        * dco::LightTile::count(size).x + x/dco::LightTile::Size];
+  }
 
   uint64_t clock_begin = cycleCounter();
 
@@ -298,7 +348,8 @@ inline void renderPixelRaycast(int x, int y,
             ray,
             worldID,
             onDevice,
-            rendererState);
+            rendererState,
+            lightTile);
     accumColor += ps.color;
     if (sampleID == 0) {
       firstSample = ps;

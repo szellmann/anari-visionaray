@@ -572,6 +572,24 @@ struct LightAccel
   }
 };
 
+// The lights to shade the surfaces with that are visible in a screen tile
+struct LightTile
+{
+  enum { Size = 16, MaxLights = 1023 };
+  enum : unsigned { NodeBit = 0x80000000u };
+
+  aabb bounds; // the lights are for positions in here; invalid if too many
+  unsigned numLights;
+  unsigned lights[MaxLights]; // index into allLights, or light BVH node | NodeBit
+
+  // Number of tiles in a frame
+  VSNRAY_FUNC
+  inline static uint2 count(uint2 size)
+  {
+    return uint2((size.x+Size-1)/Size, (size.y+Size-1)/Size);
+  }
+};
+
 VSNRAY_FUNC
 inline LightAccel createLightAccel()
 {

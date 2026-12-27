@@ -76,6 +76,7 @@ struct VisionarayScene
   void reset();
   void release();
   bool isValid() const;
+  bool hasLightBVH() const { return !m_lightClusters.empty(); }
 
   void attachInstance(dco::Instance inst, unsigned userID=~0u);
   void attachSurface(dco::Surface surf, dco::BLS bls, unsigned userID=~0u);
