@@ -73,6 +73,8 @@ struct RendererState
   mat4 prevPR{mat4::identity()};
   mat4 currMV{mat4::identity()};
   mat4 currPR{mat4::identity()};
+  // Lights
+  bool useLightBVH{true};
   // Volume
   float volumeSamplingRateInv{2.0f};
   // AO

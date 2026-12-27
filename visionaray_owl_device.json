@@ -153,6 +153,15 @@
           "description": "TAA weighting factor"
         },
         {
+          "name": "useLightBVH",
+          "types": [
+            "ANARI_BOOL"
+          ],
+          "tags": [],
+          "default": true,
+          "description": "pick lights by importance, with a BVH over the lights"
+        },
+        {
           "name": "pixelSamples",
           "types": [
             "ANARI_INT32"

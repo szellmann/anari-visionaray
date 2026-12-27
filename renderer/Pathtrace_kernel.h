@@ -168,6 +168,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
   next.rayType = Miss;
 
   dco::World world = onDevice.worlds[worldID];
+  if (!rendererState.useLightBVH)
+    world.lightAccel = dco::createLightAccel(); // not valid
 
   if (rayType == Radiance) {
 

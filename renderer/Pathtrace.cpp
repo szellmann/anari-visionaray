@@ -24,6 +24,7 @@ void Pathtrace::commitParameters()
   m_sampleLimit = clamp(getParam<int>("sampleLimit", 1024), 1, INT_MAX);
   m_taaEnabled = getParam<bool>("taa", false);
   m_taaAlpha = getParam<float>("taaAlpha", 0.3f);
+  m_useLightBVH = getParam<bool>("useLightBVH", true);
 }
 
 void Pathtrace::finalize()
@@ -42,6 +43,7 @@ void Pathtrace::finalize()
   vrend.rendererState.sampleLimit = m_sampleLimit;
   vrend.rendererState.taaEnabled = m_taaEnabled;
   vrend.rendererState.taaAlpha = m_taaAlpha;
+  vrend.rendererState.useLightBVH = m_useLightBVH;
 }
 
 } // namespace visionaray
