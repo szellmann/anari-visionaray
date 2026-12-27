@@ -17,7 +17,11 @@ struct Realistic : public Camera
   void commitParameters() override;
   void finalize() override;
 
+  dco::Film film() const override { return m_film; }
+
  private:
+  void finalizeFilm(float fNumber);
+
   // Lens elements from front to rear, lengths are in mm. A curvature radius of 0
   // is the aperture stop; thickness is the distance to the next element, and ior
   // is that of the medium behind the element
@@ -33,6 +37,20 @@ struct Realistic : public Camera
   float m_fNumber{0.f}; // 0: aperture stop as wide as in the lens arrays
 
   HostDeviceArray<dco::LensElement> m_elements{deviceState()};
+
+  // Film; optional. Densities of the developed negative for each development
+  // time (in minutes) and log exposure (base 10, in lux seconds)
+  helium::ChangeObserverPtr<Array1D> m_filmLogExposure;
+  helium::ChangeObserverPtr<Array1D> m_filmDevelopmentTime;
+  helium::ChangeObserverPtr<Array1D> m_filmDensity;
+  vec3f m_filmSensitivity{1.f/3.f};
+  float m_filmSpeed{100.f}; // ISO
+  float m_developmentTime{0.f}; // in minutes
+  float m_exposureTime{1.f/48.f}; // in seconds
+  float m_luminanceScale{100.f}; // cd/m^2 per unit of radiance
+
+  HostDeviceArray<float> m_filmCurve{deviceState()};
+  dco::Film m_film{};
 };
 
 } // namespace visionaray

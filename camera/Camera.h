@@ -7,6 +7,7 @@
 #include <string>
 // ours
 #include "DeviceCopyableObjects.h"
+#include "dco/Film.h"
 #include "Object.h"
 
 namespace visionaray {
@@ -23,6 +24,9 @@ struct Camera : public Object
       std::string_view type, VisionarayGlobalState *state);
 
   dco::Camera visionarayCamera() const { return vcam; }
+
+  // The frame develops the image with it, if it has a curve
+  virtual dco::Film film() const { return {}; }
 
  protected:
   dco::Camera vcam;

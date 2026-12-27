@@ -94,6 +94,54 @@
                     "elementType" : ["ANARI_FLOAT32"],
                     "tags" : [],
                     "description" : "indices of refraction behind the lens elements"
+                }, {
+                    "name" : "exposureTime",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 0.0208333,
+                    "description" : "exposure time in seconds; only used with a film"
+                }, {
+                    "name" : "luminanceScale",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 100.0,
+                    "description" : "luminance in cd/m^2 of radiance 1; only used with a film"
+                }, {
+                    "name" : "developmentTime",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 0.0,
+                    "description" : "how long the negative is developed, in minutes"
+                }, {
+                    "name" : "filmSpeed",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 100.0,
+                    "description" : "ISO speed of the film"
+                }, {
+                    "name" : "filmSensitivity",
+                    "types" : ["ANARI_FLOAT32_VEC3"],
+                    "tags" : [],
+                    "default" : [0.333333, 0.333333, 0.333333],
+                    "description" : "sensitivity of the film to red, green and blue light"
+                }, {
+                    "name" : "filmLogExposure",
+                    "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "description" : "log10 of the exposures in lux seconds that filmDensity is for, ascending"
+                }, {
+                    "name" : "filmDevelopmentTime",
+                    "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "description" : "development times in minutes that filmDensity is for, ascending; optional"
+                }, {
+                    "name" : "filmDensity",
+                    "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "description" : "densities of the negative, for all development times of the first exposure, then the second, and so on; the image is not developed without it"
                 }
             ]
         }

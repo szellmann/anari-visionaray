@@ -8,6 +8,7 @@
 #include "visionaray/texture/texture.h"
 // ours
 #include "dco/common.h"
+#include "dco/Film.h"
 
 namespace visionaray {
 
@@ -96,6 +97,7 @@ struct Frame
   uint32_t *instIdBuffer;
   float4 *accumBuffer;
   struct LightTile *lightTiles; // optional
+  Film film; // of the camera
 
   struct {
     bool enabled;
@@ -317,6 +319,9 @@ struct Frame
   inline void toneMap(int x, int y, PixelSample s) const
   {
     const auto idx = y * size.x + x;
+
+    if (film.curve)
+      s.color = film.develop(s.color);
 
     switch (colorType) {
     case ANARI_UFIXED8_VEC4: {

@@ -287,6 +287,8 @@ void Frame::renderFrame()
 
     mapBuffersOnDevice();
 
+    vframe.film = m_camera->film();
+
     dco::Frame frame = this->vframe;
     const auto &size = frame.size;
     dco::Camera cam = m_camera->visionarayCamera();

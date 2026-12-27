@@ -29,6 +29,9 @@ Realistic::Realistic(VisionarayGlobalState *s)
   , m_apertureRadius(this)
   , m_thickness(this)
   , m_ior(this)
+  , m_filmLogExposure(this)
+  , m_filmDevelopmentTime(this)
+  , m_filmDensity(this)
 {
   vcam.type = dco::Camera::Realistic;
 }
@@ -45,6 +48,14 @@ void Realistic::commitParameters()
   m_focusDistance = getParam<float>("focusDistance", 1.f);
   m_lensScale = getParam<float>("lensScale", .001f);
   m_fNumber = getParam<float>("fNumber", 0.f);
+  m_filmLogExposure = getParamObject<Array1D>("filmLogExposure");
+  m_filmDevelopmentTime = getParamObject<Array1D>("filmDevelopmentTime");
+  m_filmDensity = getParamObject<Array1D>("filmDensity");
+  m_filmSensitivity = getParam<vec3f>("filmSensitivity", vec3f(1.f/3.f));
+  m_filmSpeed = getParam<float>("filmSpeed", 100.f);
+  m_developmentTime = getParam<float>("developmentTime", 0.f);
+  m_exposureTime = getParam<float>("exposureTime", 1.f/48.f);
+  m_luminanceScale = getParam<float>("luminanceScale", 100.f);
 }
 
 void Realistic::finalize()
@@ -105,12 +116,13 @@ void Realistic::finalize()
   // Stop down, so that the beam from an infinitely distant point that makes it
   // through has a diameter of focal length / f-number in front of the lens
   float stopRadius = elements[stop].apertureRadius;
+  const float focalLength = 1.f / fabsf(u.x);
+  const float height = fabsf(u.y*yStop.x - u.x*yStop.y); // at the stop, for 1 mm
   if (m_fNumber > 0.f) {
-    const float focalLength = 1.f / fabsf(u.x);
-    const float height = fabsf(u.y*yStop.x - u.x*yStop.y); // at the stop, for 1 mm
     stopRadius = fminf(stopRadius, height * focalLength / (2.f*m_fNumber));
     m_elements[stop].apertureRadius = stopRadius;
   }
+  finalizeFilm(height * focalLength / (2.f*stopRadius));
 
   // Put the film where points at the focus distance are sharp
   const float focus = m_focusDistance / m_lensScale;
@@ -130,6 +142,77 @@ void Realistic::finalize()
       float2(m_filmHeight * m_aspect, m_filmHeight), m_lensScale,
       length + filmDistance, pupilDistance, pupilRadius,
       m_elements.devicePtr(), n);
+}
+
+void Realistic::finalizeFilm(float fNumber)
+{
+  m_film = {};
+  if (!m_filmLogExposure || !m_filmDensity)
+    return;
+
+  const int numH = (int)m_filmLogExposure->size();
+  const int numTimes
+      = m_filmDevelopmentTime ? (int)m_filmDevelopmentTime->size() : 1;
+  if (numH < 2 || numTimes < 1
+      || m_filmDensity->size() != size_t(numH) * numTimes) {
+    reportMessage(ANARI_SEVERITY_WARNING,
+        "'filmDensity' must have an element for each 'filmDevelopmentTime' and "
+        "'filmLogExposure'");
+    return;
+  }
+
+  const float *logH = m_filmLogExposure->beginAs<float>();
+  const float *density = m_filmDensity->beginAs<float>();
+
+  // Piecewise linear, clamped: index of the segment, and position in it
+  auto find = [](const float *x, int n, float v, float &frac) {
+    int i = 0;
+    while (i < n-2 && x[i+1] < v)
+      ++i;
+    frac = std::clamp((v-x[i]) / (x[i+1]-x[i]), 0.f, 1.f);
+    return i;
+  };
+
+  int ti = 0;
+  float tf = 0.f;
+  if (numTimes > 1) {
+    ti = find(m_filmDevelopmentTime->beginAs<float>(), numTimes,
+        m_developmentTime, tf);
+  }
+
+  auto negative = [&](float h) {
+    float hf;
+    const int hi = find(logH, numH, h, hf);
+    const float *d = density + hi*numTimes + ti;
+    const float d0 = lerp_r(d[0], d[numTimes], hf);
+    return tf > 0.f ? lerp_r(d0, lerp_r(d[1], d[numTimes+1], hf), tf) : d0;
+  };
+
+  // The print film; a typical S-curve with a contrast of 2.5, not measured.
+  // The lab chooses the light for the print such that a gray card appears with
+  // its reflectance of 18%, if exposed according to an exposure meter, which
+  // aims at a luminance of 12.5 * N^2 / (exposure time * speed)
+  constexpr float maxDensity = 3.1f, slope = 1.4f;
+  const float grayDensity = -log10f(.18f);
+  const float grayLogH = -log10f(maxDensity/grayDensity - 1.f) / slope;
+  const float printLight = grayLogH + negative(
+      log10f(constants::pi<float>() / 4.f * 12.5f / m_filmSpeed));
+
+  m_film.minLogH = logH[0];
+  m_film.maxLogH = logH[numH-1];
+  m_filmCurve.resize(dco::Film::CurveSize);
+  for (int i=0; i<dco::Film::CurveSize; ++i) {
+    const float h = lerp_r(m_film.minLogH, m_film.maxLogH,
+        i / float(dco::Film::CurveSize-1));
+    const float d = maxDensity
+        / (1.f + powf(10.f, -slope * (printLight - negative(h))));
+    m_filmCurve[i] = powf(10.f, -d);
+  }
+  m_film.curve = m_filmCurve.devicePtr();
+
+  // Illuminance on the film times exposure time
+  m_film.exposure = m_filmSensitivity * (constants::pi<float>() / 4.f
+      * m_luminanceScale / (fNumber*fNumber) * m_exposureTime);
 }
 
 } // namespace visionaray
