@@ -15,6 +15,11 @@ Sphere::Sphere(VisionarayGlobalState *s)
   vgeom.type = dco::Geometry::Sphere;
 }
 
+float Sphere::surfaceArea() const
+{
+  return m_surfaceArea;
+}
+
 void Sphere::commitParameters()
 {
   Geometry::commitParameters();
@@ -70,6 +75,13 @@ void Sphere::finalize()
       m_spheres[i].center = v;
       m_spheres[i].radius = r;
     }
+  }
+
+  m_surfaceArea = 0.f;
+  vgeom.bounds.invalidate();
+  for (const auto &sphere : m_spheres) {
+    m_surfaceArea += area(sphere);
+    vgeom.bounds.insert(get_bounds(sphere));
   }
 
   vgeom.primitives.len = m_spheres.size();

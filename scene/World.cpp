@@ -149,7 +149,7 @@ void World::visionaraySceneUpdate()
   rebuildBLSs();
   recommitBLSs();
   rebuildTLS();
-  updateHittableLights();
+  updateLights();
 }
 
 void World::rebuildBLSs()
@@ -242,21 +242,21 @@ void World::rebuildTLS()
     }
   });
 
-  vscene.commit(); // also builds the list of hittable lights
+  vscene.commit(); // also builds the light lists and BVH
   m_objectUpdates.lastTLSBuild = helium::newTimeStamp();
   m_objectUpdates.lastHittableLightsBuild = helium::newTimeStamp();
 }
 
-void World::updateHittableLights()
+void World::updateLights()
 {
-  // lights changed since the list was built
+  // lights changed since the lists were built
   const auto &state = *deviceState();
   if (state.objectUpdates.lastLightCommit
       < m_objectUpdates.lastHittableLightsBuild) {
     return;
   }
 
-  vscene.updateHittableLights();
+  vscene.updateLights();
   m_objectUpdates.lastHittableLightsBuild = helium::newTimeStamp();
 }
 

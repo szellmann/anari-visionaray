@@ -21,6 +21,9 @@ struct Sampler : public Object
 
   dco::Sampler visionaraySampler() const;
 
+  // Approximate mean of the sampler's values; an upper bound if unknown
+  virtual float3 meanColor() const;
+
  protected:
   void dispatch();
 

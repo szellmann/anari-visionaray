@@ -60,6 +60,7 @@ void Triangle::finalize()
 
   m_triangles.clear();
   m_surfaceArea = 0.f;
+  vgeom.bounds.invalidate();
 
   unsigned nextID = 0;
   auto addTriangle = [&](dco::Triangle &tri) {
@@ -71,6 +72,7 @@ void Triangle::finalize()
       tri.prim_id = nextID++;
       m_triangles.push_back(tri);
       m_surfaceArea += area(tri);
+      vgeom.bounds.insert(get_bounds(tri));
     }
   };
 

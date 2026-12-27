@@ -30,9 +30,7 @@ struct Instance
   TopLevelBVH<BLS>::bvh_ref theBVH;
 #endif
   mat4 *xfms;
-#ifdef WITH_OWL
   const mat4 *hostXfms;
-#endif
   mat3 *normalXfms;
   mat3 *affineInv;
   vec3 *transInv;

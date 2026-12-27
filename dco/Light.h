@@ -5,6 +5,7 @@
 
 // visionaray
 #include "visionaray/area_light.h"
+#include "visionaray/bvh.h"
 #include "visionaray/directional_light.h"
 #include "visionaray/sampling.h"
 // ours
@@ -511,6 +512,37 @@ struct LightRef
 {
   unsigned lightID;
   unsigned instID;
+};
+
+// Light with distance falloff, to build a BVH over them
+struct LightPrim
+{
+  aabb bounds;
+  float3 intensity;
+  unsigned lightID; // index into allLights
+  bool isSpot;
+};
+
+VSNRAY_FUNC
+inline aabb get_bounds(const LightPrim &prim)
+{
+  return prim.bounds;
+}
+
+inline void split_primitive(
+    aabb &L, aabb &R, float plane, int axis, const LightPrim &prim)
+{
+  assert(0);
+}
+
+typedef bvh_ref_t<LightPrim, bvh_node> LightBVH;
+
+// The lights below a node of the light BVH, taken together
+struct LightCluster
+{
+  float3 position; // center, weighted by intensity
+  float3 intensity;
+  bool hasSpot; // the intensity also depends on the direction
 };
 
 } // namespace visionaray::dco

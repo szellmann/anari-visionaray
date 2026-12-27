@@ -18,6 +18,7 @@ struct Image2D : public Sampler
   bool isValid() const override;
   void commitParameters() override;
   void finalize() override;
+  float3 meanColor() const override;
 
  private:
   void updateImageData();

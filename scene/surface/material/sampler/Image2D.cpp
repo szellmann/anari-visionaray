@@ -54,6 +54,24 @@ void Image2D::finalize()
   Sampler::dispatch();
 }
 
+float3 Image2D::meanColor() const
+{
+  // a regular grid of texels is accurate enough
+  constexpr int N = 64;
+  const auto size = m_image->size();
+  float4 sum(0.f);
+  for (int y=0; y<N; ++y) {
+    for (int x=0; x<N; ++x) {
+      const auto texel = m_image->readAsAttributeValue(
+          {int((x+.5f)/N*size.x), int((y+.5f)/N*size.y)});
+      sum += float4(texel.x, texel.y, texel.z, texel.w);
+    }
+  }
+  const float4 mean = m_outTransform * (sum/float(N*N)) + m_outOffset;
+  // never 0: the grid can miss small bright spots
+  return max(mean.xyz(), float3(1e-4f));
+}
+
 void Image2D::updateImageData()
 {
   vimage = imageSamplerTexture<2>(m_image, m_linearFilter, {m_wrapMode1, m_wrapMode2},

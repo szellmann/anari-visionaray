@@ -13,6 +13,8 @@ struct Sphere : public Geometry
 {
   Sphere(VisionarayGlobalState *s);
 
+  float surfaceArea() const override;
+
   void commitParameters() override;
   void finalize() override;
 
@@ -21,6 +23,7 @@ struct Sphere : public Geometry
   DeviceBVH<dco::Sphere> m_BVH;
 
   HostDeviceArray<dco::Sphere> m_spheres{deviceState()};
+  float m_surfaceArea{0.f};
   helium::ChangeObserverPtr<Array1D> m_index;
   helium::ChangeObserverPtr<Array1D> m_vertexPosition;
   helium::ChangeObserverPtr<Array1D> m_vertexRadius;

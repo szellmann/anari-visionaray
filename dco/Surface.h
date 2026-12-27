@@ -724,6 +724,7 @@ struct Geometry
   Type type;
   unsigned geomID;
   float surfaceArea;
+  aabb bounds; // only set for types with a surface area
 
   template <typename Primitive>
   VSNRAY_FUNC
@@ -758,6 +759,7 @@ inline Geometry createGeometry()
   geom.type = Geometry::Unknown;
   geom.geomID = UINT_MAX;
   geom.surfaceArea = 0.f;
+  geom.bounds.invalidate();
   return geom;
 }
 

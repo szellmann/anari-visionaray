@@ -187,6 +187,8 @@ void PBM::finalize()
   if (m_emissive.sampler && m_emissive.sampler->isValid()) {
     vmat.asPhysicallyBased.emissive.samplerID
         = m_emissive.sampler->visionaraySampler().samplerID;
+    // not used for shading, but to weight the lights
+    vmat.asPhysicallyBased.emissive.rgb = m_emissive.sampler->meanColor();
   } else {
     vmat.asPhysicallyBased.emissive.samplerID = UINT_MAX;
   }
