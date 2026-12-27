@@ -540,6 +540,7 @@ inline void split_primitive(
 struct LightCluster
 {
   float3 position; // center, weighted by intensity
+  float variance; // mean squared distance to the center, weighted by intensity
   float3 intensity;
   unsigned parent; // node ID; not valid for the root
   bool hasSpot; // the intensity also depends on the direction

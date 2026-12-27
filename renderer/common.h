@@ -2041,9 +2041,8 @@ inline float lightImportance(
     const dco::LightAccel &accel, unsigned nodeID, const float3 &pos)
 {
   const dco::LightCluster &cluster = accel.clusters[nodeID];
-  const float3 size = accel.bvh.node(nodeID).get_bounds().size();
-  // close to large nodes, the distance to their center says little
-  const float d2 = fmaxf(norm2(cluster.position-pos), .25f*norm2(size));
+  // mean squared distance to the lights
+  const float d2 = norm2(cluster.position-pos) + cluster.variance;
   return max_element(cluster.intensity) / fmaxf(d2, 1e-12f);
 }
 

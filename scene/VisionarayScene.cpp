@@ -390,6 +390,7 @@ void VisionarayScene::buildLightBVH()
     if (nodes[i].is_leaf()) {
       const dco::LightPrim &prim = leaves[nodes[i].get_first_primitive()];
       cluster.position = prim.bounds.center();
+      cluster.variance = norm2(prim.bounds.size())/12.f; // as if evenly filled
       cluster.intensity = prim.intensity;
       cluster.hasSpot = prim.isSpot;
 
@@ -402,6 +403,8 @@ void VisionarayScene::buildLightBVH()
       l.parent = r.parent = i;
       const float wl = max_element(l.intensity), wr = max_element(r.intensity);
       cluster.position = lerp_r(l.position, r.position, wr/(wl+wr));
+      cluster.variance = (wl*(l.variance+norm2(l.position-cluster.position))
+          + wr*(r.variance+norm2(r.position-cluster.position))) / (wl+wr);
       cluster.intensity = l.intensity + r.intensity;
       cluster.hasSpot = l.hasSpot || r.hasSpot;
     }
