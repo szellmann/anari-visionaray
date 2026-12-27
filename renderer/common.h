@@ -2060,16 +2060,17 @@ inline float firstChildPDF(
 }
 
 // Picks a light by its importance for the position, where each light at
-// infinity has the same probability as all others together. Without a valid
-// light accel, all lights have the same probability. Returns the index into
-// allLights, or ~0u
+// infinity has the same probability as all others together. Without the light
+// BVH, all lights have the same probability. Returns the index into allLights,
+// or ~0u
 VSNRAY_FUNC
 inline unsigned pickLight(
-    const dco::World &world, const float3 &pos, Random &rnd, float &pdf)
+    const dco::World &world, bool useLightBVH, const float3 &pos, Random &rnd,
+    float &pdf)
 {
   const dco::LightAccel &accel = world.lightAccel;
 
-  if (!accel.isValid()) {
+  if (!useLightBVH) {
     pdf = 1.f/world.numLights;
     return world.numLights > 0 ? uniformSampleOneLight(rnd, world.numLights) : ~0u;
   }
@@ -2096,11 +2097,11 @@ inline unsigned pickLight(
 // The probability that pickLight() picks the light
 VSNRAY_FUNC
 inline float pickLightPDF(
-    const dco::World &world, unsigned lightID, const float3 &pos)
+    const dco::World &world, bool useLightBVH, unsigned lightID, const float3 &pos)
 {
   const dco::LightAccel &accel = world.lightAccel;
 
-  if (!accel.isValid())
+  if (!useLightBVH)
     return 1.f/world.numLights;
 
   float pdf = 1.f/(accel.numInfiniteLights+1);

@@ -167,9 +167,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
 
   next.rayType = Miss;
 
-  dco::World world = onDevice.worlds[worldID];
-  if (!rendererState.useLightBVH)
-    world.lightAccel = dco::createLightAccel(); // not valid
+  const dco::World &world = onDevice.worlds[worldID];
+  const bool useLightBVH = rendererState.useLightBVH && world.lightAccel.clusters;
 
   if (rayType == Radiance) {
 
@@ -212,7 +211,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
           lightPDF = light.asPoint.pdf(ray,hitPos);
         }
 
-        lightPDF *= pickLightPDF(world, hitRec.objID, ray.ori);
+        lightPDF *= pickLightPDF(world, useLightBVH, hitRec.objID, ray.ori);
         misWeightBSDF = power_heuristic(bsdfSample.pdf,lightPDF);
       }
 
@@ -345,7 +344,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
         const unsigned geomLight = group.geomLights[hitRec.objID];
         if (dco::validHandle(geomLight)) {
           lightPDF *= pickLightPDF(
-              world, world.instLights[hitRec.instID] + geomLight, ray.ori);
+              world, useLightBVH, world.instLights[hitRec.instID] + geomLight,
+              ray.ori);
           misWeightBSDF = power_heuristic(bsdfSample.pdf,lightPDF);
         } else {
           misWeightBSDF = 1.f; // not sampled as a light
@@ -367,7 +367,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
     }
 
     float pickPDF;
-    const unsigned lightID = pickLight(world, hitPos, ss.random, pickPDF);
+    const unsigned lightID = pickLight(world, useLightBVH, hitPos, ss.random, pickPDF);
 
     if (dco::validHandle(lightID)) {
       const dco::LightRef &lightRef = world.allLights[lightID];
