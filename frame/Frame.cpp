@@ -235,6 +235,24 @@ bool Frame::getProperty(
   return 0;
 }
 
+void Frame::postPass(VisionarayRenderer &rend, const dco::Frame &f, int pass)
+{
+#ifdef WITH_OWL
+  rend.taaPass(f, pass);
+#else
+  dco::Frame frame = f;
+#ifdef WITH_CUDA
+  cuda::for_each(taa.stream, 0, frame.size.x, 0, frame.size.y,
+#elif defined(WITH_HIP)
+  hip::for_each(taa.stream, 0, frame.size.x, 0, frame.size.y,
+#else
+  parallel::for_each(deviceState()->syncContext->threadPool,
+      0, frame.size.x, 0, frame.size.y,
+#endif
+      [=] VSNRAY_GPU_FUNC (int x, int y) { frame.taaPass(x, y, pass); });
+#endif
+}
+
 void Frame::renderFrame()
 {
   auto *state = deviceState();
@@ -288,6 +306,11 @@ void Frame::renderFrame()
     mapBuffersOnDevice();
 
     vframe.film = m_camera->film();
+    vframe.film.pixelSize /= vframe.size.y;
+    const bool newGrain = vframe.film.curve && vframe.film.granularity > 0.f
+        && vframe.film.frame < 0;
+    if (newGrain)
+      vframe.film.frame = m_filmFrame++;
 
     dco::Frame frame = this->vframe;
     const auto &size = frame.size;
@@ -355,18 +378,7 @@ void Frame::renderFrame()
       taa.historyInvalid = false;
 
       for (int pass=0; pass<=filterLevels; ++pass) {
-#ifdef WITH_OWL
-        rend.taaPass(frame, pass);
-#else
-#ifdef WITH_CUDA
-        cuda::for_each(taa.stream, 0, size.x, 0, size.y,
-#elif WITH_HIP
-        hip::for_each(taa.stream, 0, size.x, 0, size.y,
-#else
-        parallel::for_each(state->syncContext->threadPool, 0, size.x, 0, size.y,
-#endif
-            [=] VSNRAY_GPU_FUNC (int x, int y) { frame.taaPass(x, y, pass); });
-#endif
+        postPass(rend, frame, pass);
       }
 #ifdef WITH_CUDA
       CUDA_SAFE_CALL(cudaStreamSynchronize(taa.stream));
@@ -422,6 +434,15 @@ void Frame::renderFrame()
             sizeof(taa.currResolvedAlbedoBuffer[0])
                 * taa.currResolvedAlbedoBuffer.size());
       }
+#endif
+    }
+
+    if (!newSamples && newGrain && frame.stochasticRendering) {
+      postPass(rend, frame, -1);
+#ifdef WITH_CUDA
+      CUDA_SAFE_CALL(cudaStreamSynchronize(taa.stream));
+#elif defined(WITH_HIP)
+      HIP_SAFE_CALL(hipStreamSynchronize(taa.stream));
 #endif
     }
 

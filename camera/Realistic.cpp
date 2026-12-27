@@ -53,6 +53,9 @@ void Realistic::commitParameters()
   m_filmDensity = getParamObject<Array1D>("filmDensity");
   m_filmSensitivity = getParam<vec3f>("filmSensitivity", vec3f(1.f/3.f));
   m_filmSpeed = getParam<float>("filmSpeed", 100.f);
+  m_filmGranularity = getParam<float>("filmGranularity", 0.f);
+  m_filmGrainSize = getParam<float>("filmGrainSize", 10.f);
+  m_filmFrame = getParam<int>("filmFrame", -1);
   m_developmentTime = getParam<float>("developmentTime", 0.f);
   m_exposureTime = getParam<float>("exposureTime", 1.f/48.f);
   m_luminanceScale = getParam<float>("luminanceScale", 100.f);
@@ -192,10 +195,12 @@ void Realistic::finalizeFilm(float fNumber)
   // The lab chooses the light for the print such that a gray card appears with
   // its reflectance of 18%, if exposed according to an exposure meter, which
   // aims at a luminance of 12.5 * N^2 / (exposure time * speed)
-  constexpr float maxDensity = 3.1f, slope = 1.4f;
+  m_film.printMaxDensity = 3.1f;
+  m_film.printSlope = 1.4f;
   const float grayDensity = -log10f(.18f);
-  const float grayLogH = -log10f(maxDensity/grayDensity - 1.f) / slope;
-  const float printLight = grayLogH + negative(
+  const float grayLogH
+      = -log10f(m_film.printMaxDensity/grayDensity - 1.f) / m_film.printSlope;
+  m_film.printLight = grayLogH + negative(
       log10f(constants::pi<float>() / 4.f * 12.5f / m_filmSpeed));
 
   m_film.minLogH = logH[0];
@@ -204,11 +209,17 @@ void Realistic::finalizeFilm(float fNumber)
   for (int i=0; i<dco::Film::CurveSize; ++i) {
     const float h = lerp_r(m_film.minLogH, m_film.maxLogH,
         i / float(dco::Film::CurveSize-1));
-    const float d = maxDensity
-        / (1.f + powf(10.f, -slope * (printLight - negative(h))));
-    m_filmCurve[i] = powf(10.f, -d);
+    m_filmCurve[i] = negative(h);
   }
   m_film.curve = m_filmCurve.devicePtr();
+
+  // Measured through a hole with a diameter of 48 um
+  m_film.granularity = m_filmGranularity * .001f
+      * sqrtf(constants::pi<float>()) * 24.f;
+  m_film.grainSize = m_filmGrainSize;
+  m_film.pixelSize = m_filmHeight * 1000.f // of the whole image
+      * fabsf(m_imageRegion.max.y - m_imageRegion.min.y);
+  m_film.frame = m_filmFrame;
 
   // Illuminance on the film times exposure time
   m_film.exposure = m_filmSensitivity * (constants::pi<float>() / 4.f

@@ -125,6 +125,24 @@
                     "default" : [0.333333, 0.333333, 0.333333],
                     "description" : "sensitivity of the film to red, green and blue light"
                 }, {
+                    "name" : "filmGranularity",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 0.0,
+                    "description" : "grain: 1000 times the rms density, measured at density 1 through a hole of 48 micrometers; 0 for none"
+                }, {
+                    "name" : "filmGrainSize",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 10.0,
+                    "description" : "size of the clumps of grain in micrometers"
+                }, {
+                    "name" : "filmFrame",
+                    "types" : ["ANARI_INT32"],
+                    "tags" : [],
+                    "default" : -1,
+                    "description" : "each number has its own grain; -1 for other grain each time the image is rendered"
+                }, {
                     "name" : "filmLogExposure",
                     "types" : ["ANARI_ARRAY1D"],
                     "elementType" : ["ANARI_FLOAT32"],

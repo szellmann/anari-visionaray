@@ -45,6 +45,9 @@ struct Realistic : public Camera
   helium::ChangeObserverPtr<Array1D> m_filmDensity;
   vec3f m_filmSensitivity{1.f/3.f};
   float m_filmSpeed{100.f}; // ISO
+  float m_filmGranularity{0.f}; // 1000 * rms density at 48 um and density 1
+  float m_filmGrainSize{10.f}; // um
+  int m_filmFrame{-1}; // -1: another one each time
   float m_developmentTime{0.f}; // in minutes
   float m_exposureTime{1.f/48.f}; // in seconds
   float m_luminanceScale{100.f}; // cd/m^2 per unit of radiance

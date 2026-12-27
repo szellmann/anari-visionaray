@@ -321,7 +321,7 @@ struct Frame
     const auto idx = y * size.x + x;
 
     if (film.curve)
-      s.color = film.develop(s.color);
+      s.color = film.develop(s.color, x, y);
 
     switch (colorType) {
     case ANARI_UFIXED8_VEC4: {
@@ -343,11 +343,18 @@ struct Frame
 
   // TAA runs after rendering: pass 0 resolves the new samples, the others are
   // the levels of the a-trous filter. Only the displayed image is filtered,
-  // not the history, so that accumulation converges
+  // not the history, so that accumulation converges. Pass -1 only develops the
+  // finished image again, for new film grain
   VSNRAY_FUNC
   inline void taaPass(int x, int y, int pass) const
   {
     PixelSample s;
+    if (pass < 0) {
+      s.color = (taa.enabled ? taa.currBuffer : accumBuffer)[y * size.x + x];
+      toneMap(x, y, s);
+      return;
+    }
+
     if (pass == 0)
       s = accumSample(x, y, taa.accumID, pixelSample(x, y));
     else

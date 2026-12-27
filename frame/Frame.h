@@ -51,6 +51,9 @@ struct Frame : public helium::BaseFrame
   bool ready() const;
   void wait();
 
+  // Not private because of the device lambda
+  void postPass(VisionarayRenderer &rend, const dco::Frame &frame, int pass);
+
  private:
   void waitOnOutstandingWorkIfNeeded();
   void checkAccumulationReset();
@@ -60,6 +63,8 @@ struct Frame : public helium::BaseFrame
   void dispatch();
 
   //// Data ////
+
+  int m_filmFrame{0}; // for the grain
 
   bool m_valid{false};
 
