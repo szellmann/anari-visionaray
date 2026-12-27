@@ -536,8 +536,6 @@ inline void split_primitive(
   assert(0);
 }
 
-typedef bvh_ref_t<LightPrim, bvh_node> LightBVH;
-
 // The lights below a node of the light BVH, taken together
 struct LightCluster
 {
@@ -546,6 +544,34 @@ struct LightCluster
   unsigned parent; // node ID; not valid for the root
   bool hasSpot; // the intensity also depends on the direction
 };
+
+// Accelerator to pick lights by importance //
+
+struct LightAccel
+{
+  typedef bvh_ref_t<LightPrim, bvh_node> BVH;
+
+  BVH bvh; // over the lights with distance falloff
+  LightCluster *clusters; // one per node of the BVH
+
+  // the lights at infinity, as indices into allLights
+  unsigned *infiniteLights;
+  unsigned numInfiniteLights;
+
+  VSNRAY_FUNC
+  inline bool isValid() const
+  {
+    return bvh.num_nodes() > 0 && clusters;
+  }
+};
+
+VSNRAY_FUNC
+inline LightAccel createLightAccel()
+{
+  LightAccel accel;
+  memset(&accel,0,sizeof(accel));
+  return accel;
+}
 
 } // namespace visionaray::dco
 

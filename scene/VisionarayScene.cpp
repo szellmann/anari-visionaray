@@ -377,7 +377,7 @@ void VisionarayScene::buildLightBVH()
 
   m_lightBVH.update(prims.data(), prims.size(), BVH_FLAG_NO_STREAM_SYNCHRONIZE);
 
-  const dco::LightBVH lightBVH = m_lightBVH.deviceBVH2();
+  const dco::LightAccel::BVH lightBVH = m_lightBVH.deviceBVH2();
   const auto nodes = hostCopy(lightBVH.nodes(), lightBVH.num_nodes(),
                               deviceState()->syncContext);
   const auto leaves = hostCopy(lightBVH.primitives(), lightBVH.num_primitives(),
@@ -435,12 +435,11 @@ void VisionarayScene::dispatch()
     world.numHittableLights = (unsigned)m_hittableLights.size();
 
     if (!m_lightClusters.empty()) {
-      world.lightBVH = m_lightBVH.deviceBVH2();
-      world.lightClusters = m_lightClusters.devicePtr();
+      world.lightAccel.bvh = m_lightBVH.deviceBVH2();
+      world.lightAccel.clusters = m_lightClusters.devicePtr();
+      world.lightAccel.infiniteLights = m_infiniteLights.devicePtr();
+      world.lightAccel.numInfiniteLights = (unsigned)m_infiniteLights.size();
     }
-
-    world.infiniteLights = m_infiniteLights.devicePtr();
-    world.numInfiniteLights = (unsigned)m_infiniteLights.size();
 
     m_state->dcos.worlds.update(m_worldID, world);
   }

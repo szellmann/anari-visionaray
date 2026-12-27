@@ -63,16 +63,8 @@ struct World
 
   unsigned numHittableLights;
 
-  // BVH over the lights with distance falloff
-  LightBVH lightBVH;
-
-  // one per node of the light BVH
-  LightCluster *lightClusters;
-
-  // the lights at infinity, as indices into allLights
-  unsigned *infiniteLights;
-
-  unsigned numInfiniteLights;
+  // optional, to pick lights by importance
+  LightAccel lightAccel;
 };
 
 VSNRAY_FUNC
@@ -87,10 +79,7 @@ inline World createWorld()
   world.instLights = nullptr;
   world.hittableLights = nullptr;
   world.numHittableLights = 0u;
-  world.lightBVH = {};
-  world.lightClusters = nullptr;
-  world.infiniteLights = nullptr;
-  world.numInfiniteLights = 0u;
+  world.lightAccel = createLightAccel();
   return world;
 }
 

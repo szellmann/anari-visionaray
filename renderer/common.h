@@ -2036,10 +2036,10 @@ inline dco::Light getLight(const dco::LightRef *lightRefs, unsigned lightID,
 // Importance of a node of the light BVH for a position
 VSNRAY_FUNC
 inline float lightImportance(
-    const dco::World &world, unsigned nodeID, const float3 &pos)
+    const dco::LightAccel &accel, unsigned nodeID, const float3 &pos)
 {
-  const dco::LightCluster &cluster = world.lightClusters[nodeID];
-  const float3 size = world.lightBVH.node(nodeID).get_bounds().size();
+  const dco::LightCluster &cluster = accel.clusters[nodeID];
+  const float3 size = accel.bvh.node(nodeID).get_bounds().size();
   // close to large nodes, the distance to their center says little
   const float d2 = fmaxf(norm2(cluster.position-pos), .25f*norm2(size));
   return max_element(cluster.intensity) / fmaxf(d2, 1e-12f);
@@ -2048,36 +2048,37 @@ inline float lightImportance(
 // Probability to descend to the first of two siblings in the light BVH
 VSNRAY_FUNC
 inline float firstChildPDF(
-    const dco::World &world, unsigned firstChild, const float3 &pos)
+    const dco::LightAccel &accel, unsigned firstChild, const float3 &pos)
 {
-  const float a = lightImportance(world, firstChild, pos);
-  const float b = lightImportance(world, firstChild+1, pos);
+  const float a = lightImportance(accel, firstChild, pos);
+  const float b = lightImportance(accel, firstChild+1, pos);
   return a+b > 0.f ? a/(a+b) : .5f;
 }
 
-// Picks a light by its importance for the position; lights at infinity have
-// the same probability as all others together. Returns the index into
+// Picks a light by its importance for the position, where each light at
+// infinity has the same probability as all others together. Without a valid
+// light accel, all lights have the same probability. Returns the index into
 // allLights, or ~0u
 VSNRAY_FUNC
 inline unsigned pickLight(
     const dco::World &world, const float3 &pos, Random &rnd, float &pdf)
 {
-  pdf = 0.f;
+  const dco::LightAccel &accel = world.lightAccel;
 
-  const bool hasBVH = world.lightBVH.num_nodes() > 0;
-  const unsigned count = world.numInfiniteLights + hasBVH;
-  if (count == 0)
-    return ~0u;
+  if (!accel.isValid()) {
+    pdf = 1.f/world.numLights;
+    return world.numLights > 0 ? uniformSampleOneLight(rnd, world.numLights) : ~0u;
+  }
 
-  pdf = 1.f/count;
-  const unsigned i = uniformSampleOneLight(rnd, count);
-  if (i < world.numInfiniteLights)
-    return world.infiniteLights[i];
+  pdf = 1.f/(accel.numInfiniteLights+1);
+  const unsigned i = uniformSampleOneLight(rnd, accel.numInfiniteLights+1);
+  if (i < accel.numInfiniteLights)
+    return accel.infiniteLights[i];
 
   unsigned nodeID = 0;
-  while (world.lightBVH.node(nodeID).is_inner()) {
-    nodeID = world.lightBVH.node(nodeID).get_child(0);
-    const float p = firstChildPDF(world, nodeID, pos);
+  while (accel.bvh.node(nodeID).is_inner()) {
+    nodeID = accel.bvh.node(nodeID).get_child(0);
+    const float p = firstChildPDF(accel, nodeID, pos);
     if (rnd() < p) {
       pdf *= p;
     } else {
@@ -2085,8 +2086,7 @@ inline unsigned pickLight(
       nodeID++;
     }
   }
-  const unsigned primID = world.lightBVH.node(nodeID).get_first_primitive();
-  return world.lightBVH.primitive(primID).lightID;
+  return accel.bvh.primitive(accel.bvh.node(nodeID).get_first_primitive()).lightID;
 }
 
 // The probability that pickLight() picks the light
@@ -2094,16 +2094,21 @@ VSNRAY_FUNC
 inline float pickLightPDF(
     const dco::World &world, unsigned lightID, const float3 &pos)
 {
-  float pdf = 1.f/(world.numInfiniteLights + (world.lightBVH.num_nodes() > 0));
+  const dco::LightAccel &accel = world.lightAccel;
+
+  if (!accel.isValid())
+    return 1.f/world.numLights;
+
+  float pdf = 1.f/(accel.numInfiniteLights+1);
 
   unsigned nodeID = world.allLights[lightID].nodeID;
   if (!dco::validHandle(nodeID)) // at infinity
     return pdf;
 
   while (nodeID != 0) {
-    const unsigned parent = world.lightClusters[nodeID].parent;
-    const unsigned firstChild = world.lightBVH.node(parent).get_child(0);
-    const float p = firstChildPDF(world, firstChild, pos);
+    const unsigned parent = accel.clusters[nodeID].parent;
+    const unsigned firstChild = accel.bvh.node(parent).get_child(0);
+    const float p = firstChildPDF(accel, firstChild, pos);
     pdf *= nodeID == firstChild ? p : 1.f-p;
     nodeID = parent;
   }
