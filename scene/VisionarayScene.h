@@ -26,6 +26,7 @@ struct VisionarayScene
   DeviceHandleArray m_volumes;
   DeviceHandleArray m_lights;
   HostDeviceArray<uint32_t> m_objIds;
+  HostDeviceArray<unsigned> m_geomLights; // indices into m_lights, or ~0u
 
   // surfaces and volumes of all instances (only used if type is World!)
   unsigned m_numSurfaces{0};
@@ -33,6 +34,10 @@ struct VisionarayScene
 
   // flat list of lights (only used if type is World!)
   DeviceObjectArray<dco::LightRef> m_allLights;
+
+  // by instance ID: where the instance's lights start in m_allLights (only
+  // used if type is World!)
+  HostDeviceArray<unsigned> m_instLights;
 
   // the lights rays can hit, as indices into m_allLights (only used if type
   // is World!)

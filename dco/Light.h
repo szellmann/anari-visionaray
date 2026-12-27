@@ -512,6 +512,7 @@ struct LightRef
 {
   unsigned lightID;
   unsigned instID;
+  unsigned nodeID; // leaf in the light BVH, or ~0u
 };
 
 // Light with distance falloff, to build a BVH over them
@@ -542,6 +543,7 @@ struct LightCluster
 {
   float3 position; // center, weighted by intensity
   float3 intensity;
+  unsigned parent; // node ID; not valid for the root
   bool hasSpot; // the intensity also depends on the direction
 };
 

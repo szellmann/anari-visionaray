@@ -26,6 +26,7 @@ struct Group
   Handle *volumes;
   unsigned numLights;
   Handle *lights;
+  unsigned *geomLights; // index into lights for each geom, or ~0u
   uint32_t *objIds; // surface IDs, volume IDs, etc.
   unsigned numObjIds;
 };
@@ -54,6 +55,9 @@ struct World
 
   unsigned numLights;
 
+  // by instance ID: where the instance's lights start in allLights
+  unsigned *instLights;
+
   // the lights rays can hit, as indices into allLights
   unsigned *hittableLights;
 
@@ -80,6 +84,7 @@ inline World createWorld()
   world.numVolumes = 0u;
   world.allLights = nullptr;
   world.numLights = 0u;
+  world.instLights = nullptr;
   world.hittableLights = nullptr;
   world.numHittableLights = 0u;
   world.lightBVH = {};

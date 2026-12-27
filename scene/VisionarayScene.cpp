@@ -26,8 +26,8 @@ VisionarayScene::VisionarayScene(
   : type(type), m_state(state), m_TLS(state), m_worldTLS(state),
     m_instances(state), m_geometries(state),
     m_materials(state), m_volumes(state),
-    m_lights(state), m_objIds(state),
-    m_allLights(state), m_hittableLights(state),
+    m_lights(state), m_objIds(state), m_geomLights(state),
+    m_allLights(state), m_instLights(state), m_hittableLights(state),
     m_lightBVH(state), m_lightClusters(state), m_infiniteLights(state),
     m_BLSs(state),
     m_worldBLSs(state)
@@ -65,10 +65,11 @@ void VisionarayScene::commit()
 
     // Build flat list of lights
     m_allLights.clear();
+    m_instLights.clear();
 
     // world lights
     for (unsigned i=0; i<m_lights.size(); ++i)
-      m_allLights.alloc({m_lights[i], ~0u});
+      m_allLights.alloc({m_lights[i], ~0u, ~0u});
 
     // instanced lights; also count the surfaces and volumes
     for (const dco::Handle &instID : m_instances) {
@@ -84,8 +85,9 @@ void VisionarayScene::commit()
 
       const auto lights = hostCopy(group.lights, group.numLights,
                                    deviceState()->syncContext);
+      m_instLights.set(inst.instID, m_allLights.size(), ~0u);
       for (unsigned i=0; i<group.numLights; ++i)
-        m_allLights.alloc({lights[i], inst.instID});
+        m_allLights.alloc({lights[i], inst.instID, ~0u});
     }
 
     buildHittableLights();
@@ -119,9 +121,11 @@ void VisionarayScene::release()
   m_volumes.clear();
   m_lights.clear();
   m_objIds.clear();
+  m_geomLights.clear();
   m_BLSs.clear();
   m_worldBLSs.clear();
   m_allLights.clear();
+  m_instLights.clear();
   m_hittableLights.clear();
   m_lightClusters.clear();
   m_infiniteLights.clear();
@@ -195,6 +199,7 @@ void VisionarayScene::attachSurface(dco::Surface surf, dco::BLS bls, unsigned us
     return;
 
   m_geometries.set(objID, geom.geomID, ~0u);
+  m_geomLights.set(objID, ~0u, ~0u);
   m_objIds.set(objID, userID, ~0u);
 
   // That's the ID local to the group the volume is in
@@ -219,6 +224,7 @@ void VisionarayScene::attachSurface(dco::Surface surf, dco::BLS bls, unsigned us
     light.asGeometry.geomID = geom.geomID;
     light.asGeometry.matID = mat.matID;
     deviceState()->dcos.lights.update(light.lightID, light);
+    m_geomLights.set(objID, m_lights.size(), ~0u);
     attachLight(light, ~0u);
     m_managedLights.push_back(light);
   }
@@ -348,7 +354,10 @@ void VisionarayScene::buildLightBVH()
 
   std::vector<dco::LightPrim> prims;
   for (unsigned i=0; i<m_allLights.size(); ++i) {
-    const dco::LightRef &ref = m_allLights[i];
+    dco::LightRef ref = m_allLights[i];
+    ref.nodeID = ~0u;
+    m_allLights.update(i, ref);
+
     const dco::Light &light = dcos.lights[ref.lightID];
     if (light.type == dco::Light::Directional || light.type == dco::Light::HDRI) {
       m_infiniteLights.alloc(i);
@@ -383,9 +392,14 @@ void VisionarayScene::buildLightBVH()
       cluster.position = prim.bounds.center();
       cluster.intensity = prim.intensity;
       cluster.hasSpot = prim.isSpot;
+
+      dco::LightRef ref = m_allLights[prim.lightID];
+      ref.nodeID = i;
+      m_allLights.update(prim.lightID, ref);
     } else {
-      const dco::LightCluster &l = clusters[nodes[i].get_child(0)];
-      const dco::LightCluster &r = clusters[nodes[i].get_child(1)];
+      dco::LightCluster &l = clusters[nodes[i].get_child(0)];
+      dco::LightCluster &r = clusters[nodes[i].get_child(1)];
+      l.parent = r.parent = i;
       const float wl = max_element(l.intensity), wr = max_element(r.intensity);
       cluster.position = lerp_r(l.position, r.position, wr/(wl+wr));
       cluster.intensity = l.intensity + r.intensity;
@@ -413,6 +427,8 @@ void VisionarayScene::dispatch()
     world.allLights = m_allLights.devicePtr();
 
     world.numLights = (unsigned)m_allLights.size();
+
+    world.instLights = m_instLights.devicePtr();
 
     world.hittableLights = m_hittableLights.devicePtr();
 
@@ -443,6 +459,7 @@ void VisionarayScene::dispatch()
     group.volumes = m_volumes.devicePtr();
     group.numLights = m_lights.size();
     group.lights = m_lights.devicePtr();
+    group.geomLights = m_geomLights.devicePtr();
     group.objIds = m_objIds.devicePtr();
     group.numObjIds = m_objIds.size();
     m_state->dcos.groups.update(m_groupID, group);

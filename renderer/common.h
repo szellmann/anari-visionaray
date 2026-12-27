@@ -2033,6 +2033,83 @@ inline dco::Light getLight(const dco::LightRef *lightRefs, unsigned lightID,
   return xfmLight(onDevice.lights[lightRefs[lightID].lightID], xfm);
 }
 
+// Importance of a node of the light BVH for a position
+VSNRAY_FUNC
+inline float lightImportance(
+    const dco::World &world, unsigned nodeID, const float3 &pos)
+{
+  const dco::LightCluster &cluster = world.lightClusters[nodeID];
+  const float3 size = world.lightBVH.node(nodeID).get_bounds().size();
+  // close to large nodes, the distance to their center says little
+  const float d2 = fmaxf(norm2(cluster.position-pos), .25f*norm2(size));
+  return max_element(cluster.intensity) / fmaxf(d2, 1e-12f);
+}
+
+// Probability to descend to the first of two siblings in the light BVH
+VSNRAY_FUNC
+inline float firstChildPDF(
+    const dco::World &world, unsigned firstChild, const float3 &pos)
+{
+  const float a = lightImportance(world, firstChild, pos);
+  const float b = lightImportance(world, firstChild+1, pos);
+  return a+b > 0.f ? a/(a+b) : .5f;
+}
+
+// Picks a light by its importance for the position; lights at infinity have
+// the same probability as all others together. Returns the index into
+// allLights, or ~0u
+VSNRAY_FUNC
+inline unsigned pickLight(
+    const dco::World &world, const float3 &pos, Random &rnd, float &pdf)
+{
+  pdf = 0.f;
+
+  const bool hasBVH = world.lightBVH.num_nodes() > 0;
+  const unsigned count = world.numInfiniteLights + hasBVH;
+  if (count == 0)
+    return ~0u;
+
+  pdf = 1.f/count;
+  const unsigned i = uniformSampleOneLight(rnd, count);
+  if (i < world.numInfiniteLights)
+    return world.infiniteLights[i];
+
+  unsigned nodeID = 0;
+  while (world.lightBVH.node(nodeID).is_inner()) {
+    nodeID = world.lightBVH.node(nodeID).get_child(0);
+    const float p = firstChildPDF(world, nodeID, pos);
+    if (rnd() < p) {
+      pdf *= p;
+    } else {
+      pdf *= 1.f-p;
+      nodeID++;
+    }
+  }
+  const unsigned primID = world.lightBVH.node(nodeID).get_first_primitive();
+  return world.lightBVH.primitive(primID).lightID;
+}
+
+// The probability that pickLight() picks the light
+VSNRAY_FUNC
+inline float pickLightPDF(
+    const dco::World &world, unsigned lightID, const float3 &pos)
+{
+  float pdf = 1.f/(world.numInfiniteLights + (world.lightBVH.num_nodes() > 0));
+
+  unsigned nodeID = world.allLights[lightID].nodeID;
+  if (!dco::validHandle(nodeID)) // at infinity
+    return pdf;
+
+  while (nodeID != 0) {
+    const unsigned parent = world.lightClusters[nodeID].parent;
+    const unsigned firstChild = world.lightBVH.node(parent).get_child(0);
+    const float p = firstChildPDF(world, firstChild, pos);
+    pdf *= nodeID == firstChild ? p : 1.f-p;
+    nodeID = parent;
+  }
+  return pdf;
+}
+
 VSNRAY_FUNC
 inline HitRecLight intersectLights(const Ray &ray, unsigned worldID,
     const DeviceObjectRegistry &onDevice, unsigned bounceID)
