@@ -29,10 +29,37 @@ struct Film
   float pixelSize; // um on the film
   int frame; // each has its own grain; -1: set by the frame
 
+  // Scratches in the emulsion of the negative, 0 (none) to 1
+  float scratches;
+  float frameHeight; // um on the film
+
+  // Halation: light that passes the emulsion, and is reflected by the back of
+  // the film base
+  float halation; // the fraction of the light that comes back
+  float baseThickness; // um
+
+  // Exposure in lux seconds
   VSNRAY_FUNC
-  inline float4 develop(float4 color, int x, int y) const
+  inline float expose(float4 color) const
   {
-    const float H = dot(color.xyz(), exposure);
+    return fmaxf(dot(color.xyz(), exposure), 0.f);
+  }
+
+  // How much of the reflected light arrives at a distance (in um), relative to
+  // directly below, for light that the emulsion scatters evenly
+  VSNRAY_FUNC
+  inline float halationWeight(float distance) const
+  {
+    const float d = distance / (2.f*baseThickness);
+    const float cosSqr = 1.f / (1.f + d*d);
+    // Total internal reflection, for a refractive index of 1.5; 4% otherwise
+    const float reflectance = cosSqr < 1.f - 1.f/(1.5f*1.5f) ? 1.f : .04f;
+    return reflectance * cosSqr * cosSqr;
+  }
+
+  VSNRAY_FUNC
+  inline float4 develop(float H, float alpha, int x, int y) const
+  {
     const float logH = log10f(fmaxf(H, 1e-10f));
     const float f = fminf(fmaxf((logH-minLogH)/(maxLogH-minLogH), 0.f), 1.f)
         * (CurveSize-1);
@@ -45,7 +72,10 @@ struct Film
           * grainNoise(x * pixelSize/clump, y * pixelSize/clump);
     }
 
-    return float4(float3(print(density)), color.w);
+    if (scratches > 0.f)
+      density *= 1.f - scratchedOff(x * pixelSize, y * pixelSize);
+
+    return float4(float3(print(density)), alpha);
   }
 
   // Transmittance of the print, for a density of the negative
@@ -54,6 +84,53 @@ struct Film
   {
     return powf(10.f, -printMaxDensity
         / (1.f + powf(10.f, -printSlope * (printLight-density))));
+  }
+
+  // Fraction of the emulsion that is missing in a pixel at a position in um.
+  // Grit in the camera or the lab stays in place while the film passes, so
+  // scratches run along the film, over many frames
+  VSNRAY_FUNC
+  inline float scratchedOff(float x, float y) const
+  {
+    // At most one scratch in each lane
+    const float laneWidth = 1500.f;
+    const int lane = int(x / laneWidth);
+    const unsigned laneHash = hash(unsigned(lane) + 0x5c7a7c4u);
+    const unsigned duration = 100 + laneHash % 300; // frames
+    const unsigned seed = hash(laneHash + (unsigned(frame) + laneHash % duration) / duration);
+    if (uniform(seed) >= .5f * scratches)
+      return 0.f;
+
+    // Down the film; the next frame is below this one
+    const float v = fminf(fmaxf(1.f - y/frameHeight, 0.f), 1.f);
+    const float wobble = 40.f * (alongFilm(seed+1, v, 1) - .5f);
+    const float pressure = alongFilm(seed+2, v, 5);
+
+    const float center = laneWidth * (lane + .1f + .8f * uniform(seed+3)) + wobble;
+    const float width = 5.f + 30.f * uniform(seed+4) * pressure;
+    const float depth = fminf((.3f + scratches) * 1.5f * pressure, 1.f);
+    const float overlap = fminf(center + .5f*width, x + pixelSize)
+        - fmaxf(center - .5f*width, x);
+    return depth * fminf(fmaxf(overlap / pixelSize, 0.f), 1.f);
+  }
+
+  // Smooth random numbers from 0 to 1, a few per frame, that continue in the
+  // next frame
+  VSNRAY_FUNC
+  inline float alongFilm(unsigned seed, float v, int numPerFrame) const
+  {
+    const float f = v * numPerFrame;
+    const int i = min(int(f), numPerFrame-1);
+    const unsigned n = unsigned(frame) * numPerFrame + i;
+    const float t = f-i;
+    return lerp_r(uniform(hash(seed) + n), uniform(hash(seed) + n+1),
+        t*t * (3.f - 2.f*t));
+  }
+
+  VSNRAY_FUNC
+  static inline float uniform(unsigned seed)
+  {
+    return (hash(seed) >> 8) / 16777216.f;
   }
 
   // Normally distributed numbers on a grid, interpolated in between so that the

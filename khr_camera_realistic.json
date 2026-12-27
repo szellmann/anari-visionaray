@@ -137,11 +137,29 @@
                     "default" : 10.0,
                     "description" : "size of the clumps of grain in micrometers"
                 }, {
+                    "name" : "filmHalation",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 0.0,
+                    "description" : "fraction of the light that the back of the film reflects, and that appears around bright spots"
+                }, {
+                    "name" : "filmBaseThickness",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 130.0,
+                    "description" : "thickness of the film base in micrometers; the radius of the halation is about 1.8 times that"
+                }, {
+                    "name" : "filmScratches",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 0.0,
+                    "description" : "amount and depth of scratches in the negative, which are black lines in the image; 0 (none) to 1"
+                }, {
                     "name" : "filmFrame",
                     "types" : ["ANARI_INT32"],
                     "tags" : [],
                     "default" : -1,
-                    "description" : "each number has its own grain; -1 for other grain each time the image is rendered"
+                    "description" : "each number has its own grain, and scratches move along with it; -1 for the next one each time the image is rendered"
                 }, {
                     "name" : "filmLogExposure",
                     "types" : ["ANARI_ARRAY1D"],

@@ -55,6 +55,9 @@ void Realistic::commitParameters()
   m_filmSpeed = getParam<float>("filmSpeed", 100.f);
   m_filmGranularity = getParam<float>("filmGranularity", 0.f);
   m_filmGrainSize = getParam<float>("filmGrainSize", 10.f);
+  m_filmHalation = getParam<float>("filmHalation", 0.f);
+  m_filmBaseThickness = getParam<float>("filmBaseThickness", 130.f);
+  m_filmScratches = getParam<float>("filmScratches", 0.f);
   m_filmFrame = getParam<int>("filmFrame", -1);
   m_developmentTime = getParam<float>("developmentTime", 0.f);
   m_exposureTime = getParam<float>("exposureTime", 1.f/48.f);
@@ -220,6 +223,10 @@ void Realistic::finalizeFilm(float fNumber)
   m_film.pixelSize = m_filmHeight * 1000.f // of the whole image
       * fabsf(m_imageRegion.max.y - m_imageRegion.min.y);
   m_film.frame = m_filmFrame;
+  m_film.scratches = fminf(fmaxf(m_filmScratches, 0.f), 1.f);
+  m_film.frameHeight = m_filmHeight * 1000.f;
+  m_film.halation = m_filmHalation;
+  m_film.baseThickness = m_filmBaseThickness;
 
   // Illuminance on the film times exposure time
   m_film.exposure = m_filmSensitivity * (constants::pi<float>() / 4.f

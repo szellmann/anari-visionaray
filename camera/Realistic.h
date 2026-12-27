@@ -47,6 +47,9 @@ struct Realistic : public Camera
   float m_filmSpeed{100.f}; // ISO
   float m_filmGranularity{0.f}; // 1000 * rms density at 48 um and density 1
   float m_filmGrainSize{10.f}; // um
+  float m_filmHalation{0.f}; // fraction of the light that is reflected
+  float m_filmBaseThickness{130.f}; // um
+  float m_filmScratches{0.f}; // 0 to 1
   int m_filmFrame{-1}; // -1: another one each time
   float m_developmentTime{0.f}; // in minutes
   float m_exposureTime{1.f/48.f}; // in seconds

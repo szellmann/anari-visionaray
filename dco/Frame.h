@@ -99,6 +99,13 @@ struct Frame
   struct LightTile *lightTiles; // optional
   Film film; // of the camera
 
+  // Exposure of the film in larger cells, before and after halation; optional
+  struct {
+    float *in, *out;
+    int2 size;
+    int cellSize; // in pixels
+  } halation;
+
   struct {
     bool enabled;
     float alpha;
@@ -316,12 +323,69 @@ struct Frame
   }
 
   VSNRAY_FUNC
+  inline float filmExposure(int x, int y, float4 color) const
+  {
+    const float H = film.expose(color);
+    if (!halation.out)
+      return H;
+
+    const float2 pos = clamp((float2(x,y) + .5f) / float(halation.cellSize) - .5f,
+        float2(0.f), float2(halation.size - int2(1)));
+    const int2 p0 = int2(pos), p1 = min(p0 + int2(1), halation.size - int2(1));
+    const float2 f = pos - float2(p0);
+    const float *row0 = halation.out + p0.y * halation.size.x;
+    const float *row1 = halation.out + p1.y * halation.size.x;
+    const float reflected = lerp_r(lerp_r(row0[p0.x], row0[p1.x], f.x),
+        lerp_r(row1[p0.x], row1[p1.x], f.x), f.y);
+    // The measured speed of the film includes it
+    return (H + film.halation * reflected) / (1.f + film.halation);
+  }
+
+  VSNRAY_FUNC
+  inline void gatherExposure(int x, int y) const
+  {
+    float sum = 0.f;
+    int n = 0;
+    for (int j=y*halation.cellSize; j<min((y+1)*halation.cellSize, int(size.y)); ++j) {
+      for (int i=x*halation.cellSize; i<min((x+1)*halation.cellSize, int(size.x)); ++i) {
+        sum += film.expose(accumulatedColor(i, j));
+        ++n;
+      }
+    }
+    halation.in[y * halation.size.x + x] = sum / n;
+  }
+
+  VSNRAY_FUNC
+  inline void reflectExposure(int x, int y) const
+  {
+    const float cell = halation.cellSize * film.pixelSize;
+    const int radius = int(ceilf(5.5f*film.baseThickness/cell));
+    float sum = 0.f, sumW = 0.f;
+    for (int j=-radius; j<=radius; ++j) {
+      for (int i=-radius; i<=radius; ++i) {
+        const float w = film.halationWeight(cell * sqrtf(float(i*i + j*j)));
+        sumW += w;
+        const int2 p(x+i, y+j);
+        if (p.x >= 0 && p.y >= 0 && p.x < halation.size.x && p.y < halation.size.y)
+          sum += w * halation.in[p.y * halation.size.x + p.x];
+      }
+    }
+    halation.out[y * halation.size.x + x] = sum / sumW;
+  }
+
+  VSNRAY_FUNC
+  inline float4 accumulatedColor(int x, int y) const
+  {
+    return (taa.enabled ? taa.currBuffer : accumBuffer)[y * size.x + x];
+  }
+
+  VSNRAY_FUNC
   inline void toneMap(int x, int y, PixelSample s) const
   {
     const auto idx = y * size.x + x;
 
     if (film.curve)
-      s.color = film.develop(s.color, x, y);
+      s.color = film.develop(filmExposure(x, y, s.color), s.color.w, x, y);
 
     switch (colorType) {
     case ANARI_UFIXED8_VEC4: {
@@ -341,17 +405,27 @@ struct Frame
     }
   }
 
+  // Passes that taaPass() also does, for the film
+  enum { DevelopPass = -1, GatherExposurePass = -2, ReflectExposurePass = -3 };
+
   // TAA runs after rendering: pass 0 resolves the new samples, the others are
   // the levels of the a-trous filter. Only the displayed image is filtered,
-  // not the history, so that accumulation converges. Pass -1 only develops the
-  // finished image again, for new film grain
+  // not the history, so that accumulation converges
   VSNRAY_FUNC
   inline void taaPass(int x, int y, int pass) const
   {
     PixelSample s;
-    if (pass < 0) {
-      s.color = (taa.enabled ? taa.currBuffer : accumBuffer)[y * size.x + x];
+    if (pass == DevelopPass) {
+      s.color = accumulatedColor(x, y);
       toneMap(x, y, s);
+      return;
+    } else if (pass < 0) {
+      if (x >= halation.size.x || y >= halation.size.y)
+        return;
+      if (pass == GatherExposurePass)
+        gatherExposure(x, y);
+      else
+        reflectExposure(x, y);
       return;
     }
 

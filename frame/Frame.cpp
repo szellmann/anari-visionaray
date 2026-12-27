@@ -235,6 +235,33 @@ bool Frame::getProperty(
   return 0;
 }
 
+void Frame::setupFilm()
+{
+  vframe.film = m_camera->film();
+  vframe.halation = {};
+  if (!vframe.film.curve)
+    return;
+
+  vframe.film.pixelSize /= vframe.size.y;
+  if (vframe.film.frame < 0)
+    vframe.film.frame = m_filmFrame++;
+
+  // Needs the accumulated image
+  if (vframe.film.halation > 0.f && vframe.film.baseThickness > 0.f
+      && (vframe.taa.enabled || vframe.stochasticRendering)) {
+    const int cellSize = std::max(1,
+        int(roundf(.45f*vframe.film.baseThickness / vframe.film.pixelSize)));
+    const int2 size((vframe.size.x + cellSize-1) / cellSize,
+        (vframe.size.y + cellSize-1) / cellSize);
+    m_exposureBuffer.resize(size.x * size_t(size.y));
+    m_halationBuffer.resize(size.x * size_t(size.y));
+    vframe.halation.in = m_exposureBuffer.devicePtr();
+    vframe.halation.out = m_halationBuffer.devicePtr();
+    vframe.halation.size = size;
+    vframe.halation.cellSize = cellSize;
+  }
+}
+
 void Frame::postPass(VisionarayRenderer &rend, const dco::Frame &f, int pass)
 {
 #ifdef WITH_OWL
@@ -305,12 +332,7 @@ void Frame::renderFrame()
 
     mapBuffersOnDevice();
 
-    vframe.film = m_camera->film();
-    vframe.film.pixelSize /= vframe.size.y;
-    const bool newGrain = vframe.film.curve && vframe.film.granularity > 0.f
-        && vframe.film.frame < 0;
-    if (newGrain)
-      vframe.film.frame = m_filmFrame++;
+    setupFilm();
 
     dco::Frame frame = this->vframe;
     const auto &size = frame.size;
@@ -353,6 +375,13 @@ void Frame::renderFrame()
       rend.rendererState.accumID++;
     }
 
+    auto halationPasses = [&]() {
+      if (frame.halation.out) {
+        postPass(rend, frame, dco::Frame::GatherExposurePass);
+        postPass(rend, frame, dco::Frame::ReflectExposurePass);
+      }
+    };
+
     if (newSamples && m_renderer->visionarayRenderer().taa()) {
       // Update history texture
       taa.history.reset(taa.prevBuffer.devicePtr());
@@ -379,6 +408,8 @@ void Frame::renderFrame()
 
       for (int pass=0; pass<=filterLevels; ++pass) {
         postPass(rend, frame, pass);
+        if (pass == 0)
+          halationPasses();
       }
 #ifdef WITH_CUDA
       CUDA_SAFE_CALL(cudaStreamSynchronize(taa.stream));
@@ -437,8 +468,14 @@ void Frame::renderFrame()
 #endif
     }
 
-    if (!newSamples && newGrain && frame.stochasticRendering) {
-      postPass(rend, frame, -1);
+    if (frame.film.curve && (frame.taa.enabled || frame.stochasticRendering)
+        && (!newSamples || frame.halation.out)) {
+      // With TAA, there already is halation; and with its filter, the image is
+      // developed, too
+      if (newSamples && !frame.taa.enabled)
+        halationPasses();
+      if (!newSamples || !frame.taa.enabled || frame.taa.filterLevels == 0)
+        postPass(rend, frame, dco::Frame::DevelopPass);
 #ifdef WITH_CUDA
       CUDA_SAFE_CALL(cudaStreamSynchronize(taa.stream));
 #elif defined(WITH_HIP)

@@ -6,6 +6,8 @@ speed             20  # ISO/ASA; what the exposure of the print is based on
 sensitivity       0.10 0.25 0.65  # to red, green and blue light
 granularity       22  # 1000 * rms density at 48 um and density 1
 grainSize         12  # um
+halation          0.12  # fraction of the light, for a clear base
+baseThickness     130  # um
 developmentTime   6.5  # minutes; the normal one
 
 # Development times the curves are for, in minutes
