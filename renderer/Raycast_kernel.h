@@ -93,6 +93,9 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
         float3 lightDir = normalize(ls.dir);
         const float NdotL = fmaxf(0.f,dot(sn,lightDir));
 
+        if (NdotL == 0.f || ls.Le == float3(0.f))
+          continue;
+
         float3 bsdf = evalMaterial(mv,
                                    gn, sn,
                                    gn_unflipped,
