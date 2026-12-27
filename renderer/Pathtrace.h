@@ -23,6 +23,7 @@ struct Pathtrace : public Renderer
   int m_sampleLimit{1024};
   bool m_taaEnabled{false};
   float m_taaAlpha{0.3f};
+  bool m_taaFilter{false};
 };
 
 } // namespace visionaray

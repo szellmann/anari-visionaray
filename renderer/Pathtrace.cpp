@@ -22,7 +22,8 @@ void Pathtrace::commitParameters()
   m_ambientSamples = clamp(getParam<int>("ambientSamples", 1), 0, 256);
   m_pixelSamples = clamp(getParam<int>("pixelSamples", 1), 1, 256);
   m_sampleLimit = clamp(getParam<int>("sampleLimit", 1024), 1, INT_MAX);
-  m_taaEnabled = getParam<bool>("taa", false);
+  m_taaFilter = getParam<bool>("taaFilter", false);
+  m_taaEnabled = getParam<bool>("taa", false) || m_taaFilter;
   m_taaAlpha = getParam<float>("taaAlpha", 0.3f);
 }
 
@@ -42,6 +43,7 @@ void Pathtrace::finalize()
   vrend.rendererState.sampleLimit = m_sampleLimit;
   vrend.rendererState.taaEnabled = m_taaEnabled;
   vrend.rendererState.taaAlpha = m_taaAlpha;
+  vrend.rendererState.taaFilter = m_taaFilter;
 }
 
 } // namespace visionaray
