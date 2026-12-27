@@ -314,7 +314,7 @@ void Frame::renderFrame()
       auto worldID = scene.m_worldID;
 
       if (rend.type == VisionarayRenderer::Raycast
-          && rend.rendererState.useLightBVH && scene.hasLightBVH()) {
+          && rend.rendererState.mergeLightBVHNodes && scene.hasLightBVH()) {
         const uint2 numTiles = dco::LightTile::count(size);
         m_lightTiles.resize(numTiles.x * size_t(numTiles.y));
         frame.lightTiles = m_lightTiles.data();

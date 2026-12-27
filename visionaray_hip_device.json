@@ -256,7 +256,7 @@
           "description": "heat map scaling factor"
         },
         {
-          "name": "useLightBVH",
+          "name": "mergeLightBVHNodes",
           "types": [
             "ANARI_BOOL"
           ],

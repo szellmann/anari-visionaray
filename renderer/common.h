@@ -74,7 +74,8 @@ struct RendererState
   mat4 currMV{mat4::identity()};
   mat4 currPR{mat4::identity()};
   // Lights
-  bool useLightBVH{true};
+  bool useLightBVH{true}; // path tracer
+  bool mergeLightBVHNodes{true}; // ray caster
   // Volume
   float volumeSamplingRateInv{2.0f};
   // AO
@@ -2142,9 +2143,36 @@ inline LightSample mergeLights(const dco::LightCluster &cluster, const float3 &p
   LightSample ls;
   ls.dir = cluster.position-pos;
   ls.dist = length(ls.dir);
+  // close to large lights, the distance is as good as the light's size
+  const float d2 = fmaxf(norm2(ls.dir), cluster.variance);
   ls.Le = cluster.intensity
-      * sqrtf(dot(ls.dir, cluster.falloff*ls.dir)) / (norm2(ls.dir)*ls.dist);
+      * sqrtf(dot(ls.dir, cluster.falloff*ls.dir)) / (d2*ls.dist);
   ls.pdf = 1.f;
+  return ls;
+}
+
+// Like sampleLight(), but without noise: area lights only have one sample, at
+// their center. HDRIs don't count as lights
+VSNRAY_FUNC
+inline LightSample lightCenterSample(const DeviceObjectRegistry &onDevice,
+    const dco::World &world, unsigned lightID, const float3 &pos)
+{
+  const dco::LightRef &lightRef = world.allLights[lightID];
+  const dco::Light::Type type = onDevice.lights[lightRef.lightID].type;
+
+  LightSample ls{};
+  if (type == dco::Light::Spot) {
+    auto center = []() { return .5f; };
+    ls = getLight(world.allLights, lightID, onDevice).asSpot.sample(pos, center);
+  } else if (type == dco::Light::Directional) {
+    const dco::Light light = getLight(world.allLights, lightID, onDevice);
+    ls.dir = light.asDirectional.direction();
+    ls.dist = FLT_MAX;
+    ls.Le = light.asDirectional.intensity(pos);
+    ls.pdf = 1.f;
+  } else if (dco::validHandle(lightRef.nodeID)) {
+    ls = mergeLights(world.lightAccel.clusters[lightRef.nodeID], pos);
+  }
   return ls;
 }
 
@@ -2177,13 +2205,13 @@ inline void gatherLights(const dco::World &world, dco::LightTile &tile)
   tile.numLights = n;
 }
 
-// Calls func(LightSample) for all lights; with a valid light accel, distant
-// groups of lights count as one. The tile is optional
+// Calls func(LightSample) for all lights, without noise; if mergeNodes is set,
+// distant groups of lights count as one. The tile is optional
 template <typename Func>
 VSNRAY_FUNC
 inline void forEachLight(const DeviceObjectRegistry &onDevice,
-    const dco::World &world, const dco::LightTile *tile, const float3 &pos,
-    Random &rnd, Func func)
+    const dco::World &world, bool mergeNodes, const dco::LightTile *tile,
+    const float3 &pos, Func func)
 {
   const dco::LightAccel &accel = world.lightAccel;
 
@@ -2192,14 +2220,14 @@ inline void forEachLight(const DeviceObjectRegistry &onDevice,
       const unsigned id = tile->lights[i];
       func(id & dco::LightTile::NodeBit
           ? mergeLights(accel.clusters[id & ~dco::LightTile::NodeBit], pos)
-          : sampleLight(onDevice, world.allLights[id], pos, rnd));
+          : lightCenterSample(onDevice, world, id, pos));
     }
     return;
   }
 
-  if (!accel.isValid()) {
+  if (!mergeNodes || !accel.isValid()) {
     for (unsigned lightID=0; lightID<world.numLights; ++lightID)
-      func(sampleLight(onDevice, world.allLights[lightID], pos, rnd));
+      func(lightCenterSample(onDevice, world, lightID, pos));
     return;
   }
 
@@ -2226,7 +2254,7 @@ inline void forEachLight(const DeviceObjectRegistry &onDevice,
     }
 
     if (dco::validHandle(lightID))
-      ls = sampleLight(onDevice, world.allLights[lightID], pos, rnd);
+      ls = lightCenterSample(onDevice, world, lightID, pos);
 
     func(ls);
   }

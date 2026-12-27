@@ -17,7 +17,7 @@ void Raycast::commitParameters()
 {
   Renderer::commitParameters();
   m_volumeSamplingRate = getParam<float>("volumeSamplingRate", 0.5f);
-  m_useLightBVH = getParam<bool>("useLightBVH", true);
+  m_mergeLightBVHNodes = getParam<bool>("mergeLightBVHNodes", true);
 }
 
 void Raycast::finalize()
@@ -26,7 +26,7 @@ void Raycast::finalize()
 
   auto safe_rcp = [](float f) { return f > 0.f ? 1.f/f : 0.f; };
   vrend.rendererState.volumeSamplingRateInv = safe_rcp(m_volumeSamplingRate);
-  vrend.rendererState.useLightBVH = m_useLightBVH;
+  vrend.rendererState.mergeLightBVHNodes = m_mergeLightBVHNodes;
 }
 
 } // namespace visionaray

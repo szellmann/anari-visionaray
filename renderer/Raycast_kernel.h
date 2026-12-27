@@ -26,8 +26,6 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     return result; // happens eg with TLSs of unsupported objects
 
   dco::World world = onDevice.worlds[worldID];
-  if (!rendererState.useLightBVH)
-    world.lightAccel = dco::createLightAccel(); // not valid
 
   hit_record<Ray, primitive<unsigned>> hr;
   if (world.numSurfaces)
@@ -88,7 +86,8 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     if (rendererState.renderMode == RenderMode::Default) {
       float3 viewDir = -ray.dir;
       auto safe_rcp = [](float f) { return f > 0.f ? 1.f/f : 0.f; };
-      forEachLight(onDevice, world, lightTile, hitPos, ss.random, [&](const LightSample &ls) {
+      forEachLight(onDevice, world, rendererState.mergeLightBVHNodes,
+          lightTile, hitPos, [&](const LightSample &ls) {
         float3 lightDir = normalize(ls.dir);
         const float NdotL = fmaxf(0.f,dot(sn,lightDir));
 
@@ -228,8 +227,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
                         onDevice,
                         localRay,
                         vol,
-                        world.allLights,
-                        world.numLights,
+                        world,
                         rendererState.ambientColor,
                         rendererState.ambientRadiance,
                         rendererState.volumeSamplingRateInv,
@@ -241,8 +239,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
                         onDevice,
                         localRay,
                         vol,
-                        world.allLights,
-                        world.numLights,
+                        world,
                         rendererState.ambientColor,
                         rendererState.ambientRadiance,
                         rendererState.volumeSamplingRateInv,
