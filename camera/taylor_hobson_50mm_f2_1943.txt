@@ -1,0 +1,21 @@
+# Taylor, Taylor & Hobson 50 mm f/2, double Gauss
+# A. Warmisham and C. G. Wynne, US 2,349,893, filed 1943, granted 1944, example II,
+# scaled from 1. Film height: 35 mm sound film, Academy format (22 x 16 mm).
+# Diameters other than the stop's are estimated from the drawing and the f-number.
+# The radius 10000 stands for a plane
+
+filmHeight 16  # mm
+lensScale  0.001  # world units per mm
+
+# curvatureRadius apertureRadius thickness ior; see wide_22mm.txt
+      27.115     12.62      2.475     1.652
+       51.56     12.44      0.295         1
+       18.51     11.92       6.13    1.6128
+       10000     11.18       1.47     1.558
+       12.75     8.925       3.65         1
+           0     9.025      3.415         1
+      -16.46       9.5       0.98     1.558
+       183.7      10.9       4.17     1.644
+      -24.74      10.9      0.245         1
+       142.2     12.25      4.365    1.6529
+      -44.67     12.25          0         1

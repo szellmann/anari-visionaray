@@ -1,0 +1,101 @@
+{
+    "info" : {
+        "name" : "KHR_CAMERA_REALISTIC",
+        "type" : "extension",
+        "dependencies" : []
+    },
+
+    "objects" : [
+        {
+            "type" : "ANARI_CAMERA",
+            "name" : "realistic",
+            "description" : "camera with a system of spherical lenses",
+            "parameters" : [
+                {
+                    "name" : "name",
+                    "types" : ["ANARI_STRING"],
+                    "tags" : [],
+                    "description" : "optional object name"
+                }, {
+                    "name" : "position",
+                    "types" : ["ANARI_FLOAT32_VEC3"],
+                    "tags" : ["point"],
+                    "default" : [0.0, 0.0, 0.0],
+                    "description" : "camera position; the front of the lens"
+                }, {
+                    "name" : "direction",
+                    "types" : ["ANARI_FLOAT32_VEC3"],
+                    "tags" : ["direction"],
+                    "default" : [0.0, 0.0, -1.0],
+                    "description" : "main viewing direction"
+                }, {
+                    "name" : "up",
+                    "types" : ["ANARI_FLOAT32_VEC3"],
+                    "tags" : ["direction"],
+                    "default" : [0.0, 1.0, 0.0],
+                    "description" : "camera up direction"
+                }, {
+                    "name" : "imageRegion",
+                    "types" : ["ANARI_FLOAT32_BOX2"],
+                    "tags" : [],
+                    "default" : [0.0, 0.0, 1.0, 1.0],
+                    "description" : "region mapped to the frame"
+                }, {
+                    "name" : "aspect",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 1.0,
+                    "description" : "aspect ratio"
+                }, {
+                    "name" : "focusDistance",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 1.0,
+                    "description" : "distance from the front of the lens where the image is sharpest"
+                }, {
+                    "name" : "filmHeight",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 24.0,
+                    "description" : "height of the film in mm"
+                }, {
+                    "name" : "lensScale",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 0.001,
+                    "description" : "world units per mm"
+                }, {
+                    "name" : "fNumber",
+                    "types" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "default" : 0.0,
+                    "description" : "f-number to stop the lens down to; 0, or less than the lens has, is fully open"
+                }, {
+                    "name" : "curvatureRadius",
+                    "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "description" : "curvature radii of the lens elements in mm, from front to rear; 0 is the aperture stop"
+                }, {
+                    "name" : "apertureRadius",
+                    "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "description" : "aperture radii of the lens elements in mm"
+                }, {
+                    "name" : "thickness",
+                    "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "description" : "distances to the next lens element in mm"
+                }, {
+                    "name" : "ior",
+                    "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32"],
+                    "tags" : [],
+                    "description" : "indices of refraction behind the lens elements"
+                }
+            ]
+        }
+    ]
+}

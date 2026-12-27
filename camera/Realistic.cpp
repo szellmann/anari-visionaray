@@ -44,6 +44,7 @@ void Realistic::commitParameters()
   m_filmHeight = getParam<float>("filmHeight", 24.f);
   m_focusDistance = getParam<float>("focusDistance", 1.f);
   m_lensScale = getParam<float>("lensScale", .001f);
+  m_fNumber = getParam<float>("fNumber", 0.f);
 }
 
 void Realistic::finalize()
@@ -65,6 +66,8 @@ void Realistic::finalize()
                        m_apertureRadius->beginAs<float>()[i],
                        m_thickness->beginAs<float>()[i],
                        m_ior->beginAs<float>()[i]};
+      if (m_elements[i].ior == 0.f) // common for aperture stops in lens files
+        m_elements[i].ior = 1.f;
     }
   } else {
     if (m_curvatureRadius || m_apertureRadius || m_thickness || m_ior) {
@@ -82,7 +85,7 @@ void Realistic::finalize()
   const int n = (int)m_elements.size();
   float2 y(1.f, 0.f), u(0.f, 1.f);
   float2 yStop = y;
-  float stopRadius = elements[n-1].apertureRadius;
+  int stop = n-1;
   float length = 0.f;
   for (int i=n-1; i>=0; --i) {
     if (i < n-1) {
@@ -91,12 +94,22 @@ void Realistic::finalize()
     }
     if (elements[i].curvatureRadius == 0.f) {
       yStop = y;
-      stopRadius = elements[i].apertureRadius;
+      stop = i;
       continue;
     }
     const float n1 = elements[i].ior;
     const float n2 = i > 0 ? elements[i-1].ior : 1.f;
     u = (n1*u + y * ((n2-n1)/elements[i].curvatureRadius)) / n2;
+  }
+
+  // Stop down, so that the beam from an infinitely distant point that makes it
+  // through has a diameter of focal length / f-number in front of the lens
+  float stopRadius = elements[stop].apertureRadius;
+  if (m_fNumber > 0.f) {
+    const float focalLength = 1.f / fabsf(u.x);
+    const float height = fabsf(u.y*yStop.x - u.x*yStop.y); // at the stop, for 1 mm
+    stopRadius = fminf(stopRadius, height * focalLength / (2.f*m_fNumber));
+    m_elements[stop].apertureRadius = stopRadius;
   }
 
   // Put the film where points at the focus distance are sharp

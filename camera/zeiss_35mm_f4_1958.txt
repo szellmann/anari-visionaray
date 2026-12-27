@@ -1,0 +1,21 @@
+# Zeiss 35 mm f/4 retrofocus wide angle lens (Distagon type)
+# H. Eismann and G. Lange, Carl Zeiss, US 3,038,380, priority 1958, scaled from 1
+# Film height: 35 mm still film (36 x 24 mm). The stop position and the diameters
+# are estimated from the drawing and the f-number
+
+filmHeight 24  # mm
+lensScale  0.001  # world units per mm
+
+# curvatureRadius apertureRadius thickness ior; see wide_22mm.txt
+     24.8104     10.18    6.50615   1.62041
+    -64.1403     10.18     1.3034   1.50137
+     10.0209     7.875     3.8997         1
+     33.5639       6.3    8.05805    1.7552
+     83.1047     5.425       1.47         1
+           0     4.074    3.80275         1
+    -18.7386     5.705    2.60645    1.6516
+    -7.46025     5.705     0.7959   1.72339
+     33.3242      8.05    4.33755   1.66672
+    -14.9923      8.05     0.0994         1
+    -105.383      9.17     2.1686   1.69067
+     -23.933      9.17          0         1

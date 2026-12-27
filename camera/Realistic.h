@@ -30,6 +30,7 @@ struct Realistic : public Camera
   float m_filmHeight{24.f}; // mm
   float m_focusDistance{1.f}; // from the front of the lens, which is at m_pos
   float m_lensScale{.001f}; // world units per mm
+  float m_fNumber{0.f}; // 0: aperture stop as wide as in the lens arrays
 
   HostDeviceArray<dco::LensElement> m_elements{deviceState()};
 };

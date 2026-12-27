@@ -585,8 +585,13 @@ inline void renderPixelPathtrace(int x, int y,
     xf += jitter.x;
     yf += jitter.y;
 
-    if (!cam.primary_ray(ray, ss.random, xf, yf, float(size.x), float(size.y)))
+    ray = cam.primary_ray(ss.random, xf, yf, float(size.x), float(size.y));
+
+    // opaque black where the casing of the realistic camera's lens is in the way
+    if (ray.dir == float3(0.f)) {
+      accumColor.w += 1.f;
       continue;
+    }
 
 #if 1
     ray.dbg = ss.debug();

@@ -1,0 +1,27 @@
+# 18 mm f/2.9 retrofocus wide angle lens, NOT the original
+# Derived from T. Suzuki, Canon, US 2026/0202641 A1, published 2026, example 1:
+# that has two aspheric surfaces, which the camera doesn't support. Here, all are
+# spherical, and radii and air spaces were re-optimized. Film height: Super 35,
+# 16:9 (24.89 x 14 mm)
+
+filmHeight 14  # mm
+lensScale  0.001  # world units per mm
+
+# curvatureRadius apertureRadius thickness ior; see wide_22mm.txt
+     25.1877     13.74        1.2   1.60311
+     12.1816      10.5     6.5325         1
+    -149.257      10.5          1   1.48749
+     15.6615     9.719     9.4002         1
+     29.6765       8.9       2.01   1.83481
+    -65.7813       8.9     9.5957         1
+           0     5.371     0.4977         1
+     138.085     5.687       5.77     1.816
+    -11.0912      5.71       0.91   1.90366
+    -17.9007     5.812     1.4251         1
+    -14.3633     5.655       0.92   1.69895
+     12.5059     6.237        4.4   1.59282
+    -26.4997     6.858     5.0304         1
+    -60.2894     8.845        2.1    1.5311
+    -30.5835     9.248     0.5024         1
+    -209.708     9.711       4.59   1.60311
+    -54.7796     10.45          0         1

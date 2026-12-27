@@ -1,0 +1,21 @@
+# Zeiss 50 mm f/1.4, seven element double Gauss (Biotar type)
+# W. Merte, Carl Zeiss, US 1,786,916, filed 1928, fig. 1, scaled from 100 mm
+# Film height: 35 mm silent film (24.89 x 18.67 mm). The patent gives no stop
+# position and no diameters: they are estimated from the drawing and the f-number
+
+filmHeight 18.67  # mm
+lensScale  0.001  # world units per mm
+
+# curvatureRadius apertureRadius thickness ior; see wide_22mm.txt
+      43.095     18.05       5.55   1.64238
+      165.52      17.6       0.85         1
+      23.175      16.2      8.035   1.62377
+     -559.39     15.55       1.11   1.56926
+      14.595      11.7        5.9         1
+           0     12.26       3.89         1
+     -19.905      11.7      2.615   1.64579
+       26.05      14.5       11.1   1.64238
+       -27.5      14.8       5.87         1
+      54.845      14.5       5.81   1.64238
+       -34.1      14.5       1.37   1.67292
+     -62.065      14.5          0         1

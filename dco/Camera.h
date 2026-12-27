@@ -241,7 +241,7 @@ struct Camera
         V = normalize(cross(U, dir));
       }
 
-      // Returns false if the ray doesn't make it through the lens
+      // Rays that hit the casing of the lens have zero length and direction
       //
       // Out of line, the lens system doesn't slow down the CUDA raycaster with
       // other cameras. Not so with OWL: there, function calls are what is slow
@@ -252,9 +252,14 @@ struct Camera
 #else
       inline
 #endif
-      bool primary_ray(Ray &ray, RNG &rng, float x, float y, float width,
-                       float height) const
+      Ray primary_ray(Ray/**/, RNG &rng, float x, float y, float width, float height) const
       {
+        Ray ray;
+        ray.ori = pos;
+        ray.dir = float3(0.f);
+        ray.tmin = 0.f;
+        ray.tmax = 0.f;
+
         float2 screen((x + 0.5f) / width, (y + 0.5f) / height);
         screen = (float2(1.f) - screen) * image_region.min
                                + screen * image_region.max;
@@ -286,17 +291,17 @@ struct Camera
             float b = dot(L, d);
             float disc = b * b - dot(L, L) + e.curvatureRadius * e.curvatureRadius;
             if (disc < 0.f)
-              return false;
+              return ray;
             t = e.curvatureRadius < 0.f ? -b - sqrtf(disc) : -b + sqrtf(disc);
           }
 
           if (t < 0.f)
-            return false;
+            return ray;
 
           ori += t * d;
 
           if (ori.x * ori.x + ori.y * ori.y > e.apertureRadius * e.apertureRadius)
-            return false;
+            return ray;
 
           if (isStop)
             continue;
@@ -307,14 +312,13 @@ struct Camera
           d = refract(-d, N, e.ior / (i > 0 ? elements[i-1].ior : 1.f));
 
           if (dot(d, d) < 0.5f) // total internal reflection
-            return false;
+            return ray;
         }
 
         ray.ori = pos + (ori.x * U + ori.y * V - (ori.z + filmDistance) * dir) * scale;
         ray.dir = normalize(d.x * U + d.y * V - d.z * dir);
-        ray.tmin = 0.f;
         ray.tmax = FLT_MAX;
-        return true;
+        return ray;
       }
 
       float3 pos, dir;
@@ -332,12 +336,11 @@ struct Camera
     } asRealisticCam;
   };
 
-  // Returns false if the ray is blocked by the lens
   template <typename RNG>
   VSNRAY_FUNC
-  inline bool primary_ray(
-      Ray &ray, RNG &rng, float x, float y, float width, float height) const
+  inline Ray primary_ray(RNG &rng, float x, float y, float width, float height) const
   {
+    Ray ray;
     if (type == Pinhole)
       ray = asPinholeCam.primary_ray(Ray{}, rng, x, y, width, height);
     else if (type == Omni)
@@ -346,9 +349,8 @@ struct Camera
       ray = asOrthoCam.primary_ray(Ray{}, x, y, width, height);
     else if (type == Matrix)
       ray = asMatrixCam.primary_ray(Ray{}, x, y, width, height);
-    else if (type == Realistic
-        && !asRealisticCam.primary_ray(ray, rng, x, y, width, height))
-      return false;
+    else if (type == Realistic)
+      ray = asRealisticCam.primary_ray(Ray{}, rng, x, y, width, height);
 
     // compute rolling shutter
     float2 screen((x + 0.5f) / width, (y + 0.5f) / height);
@@ -364,7 +366,7 @@ struct Camera
 
     ray.time = lineStartTime + (shutter.max - shutter.min) * rng();
 
-    return true;
+    return ray;
   }
 };
 
