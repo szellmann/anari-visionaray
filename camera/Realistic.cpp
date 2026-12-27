@@ -1,0 +1,122 @@
+// Copyright 2023-2026 Stefan Zellmann
+// SPDX-License-Identifier: Apache-2.0
+
+#include "Realistic.h"
+
+namespace visionaray {
+
+// 22 mm wide angle lens
+static const dco::LensElement g_defaultLens[] = {
+  // curvature radius, aperture radius, thickness, ior
+  {   35.98738f, 11.858f, 1.21638f, 1.54f  },
+  {   11.69718f,  8.998f, 9.9957f,  1.f    },
+  {   13.08714f,  6.182f, 5.12622f, 1.772f },
+  {  -22.63294f,  4.906f, 1.76924f, 1.617f },
+  {   71.05802f,  4.576f, 0.8184f,  1.f    },
+  {    0.f,       4.378f, 2.27766f, 1.f    }, // aperture stop
+  {   -9.58584f,  4.092f, 2.43254f, 1.617f },
+  {  -11.28864f,  4.576f, 0.11506f, 1.f    },
+  { -166.7765f,   5.324f, 3.09606f, 1.713f },
+  {   -7.5911f,   5.720f, 1.32682f, 1.805f },
+  {  -16.7662f,   5.638f, 3.98068f, 1.f    },
+  {   -7.70286f,  6.710f, 1.21638f, 1.617f },
+  {  -11.97328f,  8.998f, 0.f,      1.f    },
+};
+
+Realistic::Realistic(VisionarayGlobalState *s)
+  : Camera(s)
+  , m_curvatureRadius(this)
+  , m_apertureRadius(this)
+  , m_thickness(this)
+  , m_ior(this)
+{
+  vcam.type = dco::Camera::Realistic;
+}
+
+void Realistic::commitParameters()
+{
+  Camera::commitParameters();
+  m_curvatureRadius = getParamObject<Array1D>("curvatureRadius");
+  m_apertureRadius = getParamObject<Array1D>("apertureRadius");
+  m_thickness = getParamObject<Array1D>("thickness");
+  m_ior = getParamObject<Array1D>("ior");
+  m_aspect = getParam<float>("aspect", 1.f);
+  m_filmHeight = getParam<float>("filmHeight", 24.f);
+  m_focusDistance = getParam<float>("focusDistance", 1.f);
+  m_lensScale = getParam<float>("lensScale", .001f);
+}
+
+void Realistic::finalize()
+{
+  Camera::finalize();
+
+  if (m_curvatureRadius && m_apertureRadius && m_thickness && m_ior) {
+    const size_t n = m_curvatureRadius->size();
+    if (n == 0 || m_apertureRadius->size() != n || m_thickness->size() != n
+        || m_ior->size() != n) {
+      reportMessage(ANARI_SEVERITY_WARNING,
+          "the lens arrays of the realistic camera must have the same size");
+      return;
+    }
+
+    m_elements.resize(n);
+    for (size_t i=0; i<n; ++i) {
+      m_elements[i] = {m_curvatureRadius->beginAs<float>()[i],
+                       m_apertureRadius->beginAs<float>()[i],
+                       m_thickness->beginAs<float>()[i],
+                       m_ior->beginAs<float>()[i]};
+    }
+  } else {
+    if (m_curvatureRadius || m_apertureRadius || m_thickness || m_ior) {
+      reportMessage(ANARI_SEVERITY_WARNING,
+          "realistic camera needs 'curvatureRadius', 'apertureRadius', "
+          "'thickness', and 'ior'; using the default lens");
+    }
+    m_elements.resize(std::size(g_defaultLens));
+    m_elements.reset(g_defaultLens);
+  }
+
+  // Trace two paraxial rays from the rear element, with height y and slope u;
+  // all others are linear combinations of these
+  const dco::LensElement *elements = m_elements.hostPtr();
+  const int n = (int)m_elements.size();
+  float2 y(1.f, 0.f), u(0.f, 1.f);
+  float2 yStop = y;
+  float stopRadius = elements[n-1].apertureRadius;
+  float length = 0.f;
+  for (int i=n-1; i>=0; --i) {
+    if (i < n-1) {
+      y += elements[i].thickness * u;
+      length += elements[i].thickness;
+    }
+    if (elements[i].curvatureRadius == 0.f) {
+      yStop = y;
+      stopRadius = elements[i].apertureRadius;
+      continue;
+    }
+    const float n1 = elements[i].ior;
+    const float n2 = i > 0 ? elements[i-1].ior : 1.f;
+    u = (n1*u + y * ((n2-n1)/elements[i].curvatureRadius)) / n2;
+  }
+
+  // Put the film where points at the focus distance are sharp
+  const float focus = m_focusDistance / m_lensScale;
+  const float filmDistance = -(y.y + focus*u.y) / (y.x + focus*u.x);
+  if (!(filmDistance > 0.f)) {
+    reportMessage(ANARI_SEVERITY_WARNING,
+        "realistic camera can't focus at distance %f", m_focusDistance);
+    return;
+  }
+
+  // The rays that make it through the aperture stop seem to pass through its
+  // image, as seen from the film (exit pupil)
+  const float pupilDistance = filmDistance + yStop.y/yStop.x;
+  const float pupilRadius = stopRadius / fabsf(yStop.x);
+
+  vcam.asRealisticCam.init(m_pos, m_dir, m_up, m_imageRegion,
+      float2(m_filmHeight * m_aspect, m_filmHeight), m_lensScale,
+      length + filmDistance, pupilDistance, pupilRadius,
+      m_elements.devicePtr(), n);
+}
+
+} // namespace visionaray

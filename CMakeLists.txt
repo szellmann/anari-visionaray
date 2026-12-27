@@ -138,6 +138,7 @@ set(SOURCES
     camera/Omnidirectional.cpp
     camera/Orthographic.cpp
     camera/Perspective.cpp
+    camera/Realistic.cpp
     renderer/Pathtrace.cpp
     renderer/Raycast.cpp
     renderer/Renderer.cpp

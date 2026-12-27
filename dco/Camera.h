@@ -11,11 +11,21 @@
 
 namespace visionaray::dco {
 
+// Element of the lens system of the realistic camera //
+
+struct LensElement
+{
+  float curvatureRadius; // 0: aperture stop
+  float apertureRadius;
+  float thickness;
+  float ior;
+};
+
 // Camera //
 
 struct Camera
 {
-  enum Type { Matrix, Pinhole, Omni, Ortho, Unknown, };
+  enum Type { Matrix, Pinhole, Omni, Ortho, Realistic, Unknown, };
   Type type;
   unsigned camID;
   box1 shutter;
@@ -207,13 +217,127 @@ struct Camera
       float3 U, V, W;
       box2f image_region;
     } asOrthoCam;
+
+    // Traces rays from the film through a lens system; the front of the lens is
+    // at pos. In lens space, the film is at z=0, and the scene towards -z
+    struct {
+      void init(float3 pos, float3 dir, float3 up, box2f image_region,
+                float2 filmSize, float scale, float filmDistance,
+                float pupilDistance, float pupilRadius,
+                const LensElement *elements, int numElements)
+      {
+        this->pos = pos;
+        this->dir = dir;
+        this->image_region = image_region;
+        this->filmSize = filmSize;
+        this->scale = scale;
+        this->filmDistance = filmDistance;
+        this->pupilDistance = pupilDistance;
+        this->pupilRadius = pupilRadius;
+        this->elements = elements;
+        this->numElements = numElements;
+
+        U = normalize(cross(dir, up));
+        V = normalize(cross(U, dir));
+      }
+
+      // Returns false if the ray doesn't make it through the lens
+      //
+      // Out of line, the lens system doesn't slow down the CUDA raycaster with
+      // other cameras. Not so with OWL: there, function calls are what is slow
+      template <typename RNG>
+      VSNRAY_FUNC
+#if defined(__CUDACC__) && !defined(VSNRAY_OWL_DEVICE_CODE)
+      __noinline__
+#else
+      inline
+#endif
+      bool primary_ray(Ray &ray, RNG &rng, float x, float y, float width,
+                       float height) const
+      {
+        float2 screen((x + 0.5f) / width, (y + 0.5f) / height);
+        screen = (float2(1.f) - screen) * image_region.min
+                               + screen * image_region.max;
+
+        // The image on the film is upside down
+        float3 ori((0.5f - screen.x) * filmSize.x, (0.5f - screen.y) * filmSize.y, 0.f);
+        auto pupil = concentric_sample_disk(rng(), rng());
+        float3 d = normalize(float3(pupil.x * pupilRadius,
+                                    pupil.y * pupilRadius,
+                                    -pupilDistance) - ori);
+
+        float z = -filmDistance;
+        for (int i=0; i<numElements-1; ++i)
+          z += elements[i].thickness;
+
+        for (int i=numElements-1; i>=0; --i) {
+          const LensElement &e = elements[i];
+          if (i < numElements-1)
+            z -= e.thickness;
+
+          const bool isStop = e.curvatureRadius == 0.f;
+
+          float t;
+          float3 center(0.f, 0.f, z + e.curvatureRadius);
+          if (isStop) {
+            t = (z - ori.z) / d.z;
+          } else {
+            float3 L = ori - center;
+            float b = dot(L, d);
+            float disc = b * b - dot(L, L) + e.curvatureRadius * e.curvatureRadius;
+            if (disc < 0.f)
+              return false;
+            t = e.curvatureRadius < 0.f ? -b - sqrtf(disc) : -b + sqrtf(disc);
+          }
+
+          if (t < 0.f)
+            return false;
+
+          ori += t * d;
+
+          if (ori.x * ori.x + ori.y * ori.y > e.apertureRadius * e.apertureRadius)
+            return false;
+
+          if (isStop)
+            continue;
+
+          float3 N = normalize(ori - center);
+          if (dot(N, d) > 0.f)
+            N = -N;
+          d = refract(-d, N, e.ior / (i > 0 ? elements[i-1].ior : 1.f));
+
+          if (dot(d, d) < 0.5f) // total internal reflection
+            return false;
+        }
+
+        ray.ori = pos + (ori.x * U + ori.y * V - (ori.z + filmDistance) * dir) * scale;
+        ray.dir = normalize(d.x * U + d.y * V - d.z * dir);
+        ray.tmin = 0.f;
+        ray.tmax = FLT_MAX;
+        return true;
+      }
+
+      float3 pos, dir;
+      float3 U, V;
+      box2f image_region;
+      float scale; // from lens to world space
+
+      // in lens space
+      float2 filmSize;
+      float filmDistance; // to the front of the lens
+      float pupilDistance, pupilRadius;
+
+      const LensElement *elements; // from front to rear
+      int numElements;
+    } asRealisticCam;
   };
 
+  // Returns false if the ray is blocked by the lens
   template <typename RNG>
   VSNRAY_FUNC
-  inline Ray primary_ray(RNG &rng, float x, float y, float width, float height) const
+  inline bool primary_ray(
+      Ray &ray, RNG &rng, float x, float y, float width, float height) const
   {
-    Ray ray;
     if (type == Pinhole)
       ray = asPinholeCam.primary_ray(Ray{}, rng, x, y, width, height);
     else if (type == Omni)
@@ -222,6 +346,9 @@ struct Camera
       ray = asOrthoCam.primary_ray(Ray{}, x, y, width, height);
     else if (type == Matrix)
       ray = asMatrixCam.primary_ray(Ray{}, x, y, width, height);
+    else if (type == Realistic
+        && !asRealisticCam.primary_ray(ray, rng, x, y, width, height))
+      return false;
 
     // compute rolling shutter
     float2 screen((x + 0.5f) / width, (y + 0.5f) / height);
@@ -237,7 +364,7 @@ struct Camera
 
     ray.time = lineStartTime + (shutter.max - shutter.min) * rng();
 
-    return ray;
+    return true;
   }
 };
 

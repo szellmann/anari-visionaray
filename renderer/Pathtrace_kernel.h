@@ -574,6 +574,7 @@ inline void renderPixelPathtrace(int x, int y,
   float4 accumColor{0.f};
   PixelSample closestSample = {};
   closestSample.depth = 1e31f;
+  closestSample.motionVec = float4(0,0,0,1);
   int spp = rendererState.pixelSamples;
 
   for (int sampleID=0; sampleID<spp; ++sampleID) {
@@ -584,7 +585,8 @@ inline void renderPixelPathtrace(int x, int y,
     xf += jitter.x;
     yf += jitter.y;
 
-    ray = cam.primary_ray(ss.random, xf, yf, float(size.x), float(size.y));
+    if (!cam.primary_ray(ray, ss.random, xf, yf, float(size.x), float(size.y)))
+      continue;
 
 #if 1
     ray.dbg = ss.debug();

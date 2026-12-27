@@ -7,6 +7,7 @@
 #include "Omnidirectional.h"
 #include "Orthographic.h"
 #include "Perspective.h"
+#include "Realistic.h"
 
 namespace visionaray {
 
@@ -25,6 +26,8 @@ Camera *Camera::createInstance(std::string_view type, VisionarayGlobalState *s)
     return new Orthographic(s);
   else if (type == "perspective")
     return new Perspective(s);
+  else if (type == "realistic")
+    return new Realistic(s);
   else
     return (Camera *)new UnknownObject(ANARI_CAMERA, s);
 }

@@ -284,8 +284,10 @@ inline void renderLightTile(int tx, int ty,
     // every other pixel; if others don't hit inside the box, they walk the BVH
     for (int y=ty*tileSize; y<min((ty+1)*tileSize,int(size.y)); y+=2) {
       for (int x=tx*tileSize; x<min((tx+1)*tileSize,int(size.x)); x+=2) {
-        Ray ray = cam.primary_ray(
-            rnd, float(x), float(y), float(size.x), float(size.y));
+        Ray ray;
+        if (!cam.primary_ray(
+                ray, rnd, float(x), float(y), float(size.x), float(size.y)))
+          continue;
         ray = clipRay(ray, rendererState.clipPlanes, rendererState.numClipPlanes);
         auto hr = intersectSurfaces(ray, onDevice.TLSs[worldID], /*shadow:*/false);
         if (hr.hit)
@@ -328,13 +330,15 @@ inline void renderPixelRaycast(int x, int y,
   uint64_t clock_begin = cycleCounter();
 
   float4 accumColor{0.f};
-  PixelSample firstSample;
+  PixelSample firstSample = {};
+  firstSample.depth = 1e31f;
   int spp = rendererState.pixelSamples;
 
   for (int sampleID=0; sampleID<spp; ++sampleID) {
 
-    ray = cam.primary_ray(
-        ss.random, float(x), float(y), float(size.x), float(size.y));
+    if (!cam.primary_ray(
+            ray, ss.random, float(x), float(y), float(size.x), float(size.y)))
+      continue;
 #if 1
     ray.dbg = ss.debug();
 #endif
