@@ -35,3 +35,11 @@ OPTIX_RAYGEN_PROGRAM(renderFrame)()
                                    lp.frame,
                                    lp.cam);
 }
+
+OPTIX_RAYGEN_PROGRAM(taaPass)()
+{
+  const visionaray::OwlLaunchParams &lp = optixLaunchParams;
+  const owl::vec2i index = owl::getLaunchIndex();
+
+  lp.frame.taaPass(index.x, index.y, lp.taaPass);
+}

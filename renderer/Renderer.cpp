@@ -17,21 +17,19 @@ extern "C" char Raycast_optix_ptx[];
 namespace visionaray {
 
 #ifdef WITH_OWL
-// OWL module, raygen program and launch params of one renderer; one
+// Raygen program and launch params of a renderer, or of TAA; one
 // each per process, like the OWL context they're created on. All
 // renderers share the context's pipeline: create and launch them with
 // owlRenderMutex() locked
 struct OwlRenderPrograms
 {
-  OWLModule module{nullptr};
   OWLRayGen rayGen{nullptr};
   OWLParams params{nullptr};
 
-  explicit OwlRenderPrograms(const char *ptx)
+  OwlRenderPrograms(OWLModule module, const char *name)
   {
     OWLContext context = owlDeviceContext();
-    module = owlModuleCreate(context, ptx);
-    rayGen = owlRayGenCreate(context, module, "renderFrame", 0, nullptr, 0);
+    rayGen = owlRayGenCreate(context, module, name, 0, nullptr, 0);
     OWLVarDecl vars[] = {
       { "params", OWL_USER_TYPE(OwlLaunchParams), 0 },
       { nullptr }
@@ -54,6 +52,12 @@ static std::mutex &owlRenderMutex()
   static std::mutex mtx;
   return mtx;
 }
+
+static OWLModule owlPathtraceModule()
+{
+  static OWLModule module = owlModuleCreate(owlDeviceContext(), Pathtrace_optix_ptx);
+  return module;
+}
 #endif
 
 // VisionarayRenderer impl  ///////////////////////////////////////////////////
@@ -68,10 +72,11 @@ void VisionarayRenderer::renderFrame(const dco::Frame &frame,
   OwlLaunchParams lp{state->onDevice, rendererState, frame, cam, worldID, frameID};
   std::unique_lock<std::mutex> l(owlRenderMutex());
   if (type == Raycast) {
-    static OwlRenderPrograms raycast(Raycast_optix_ptx);
+    static OwlRenderPrograms raycast(
+        owlModuleCreate(owlDeviceContext(), Raycast_optix_ptx), "renderFrame");
     raycast.launch(size, lp);
   } else if (type == Pathtrace) {
-    static OwlRenderPrograms pathtrace(Pathtrace_optix_ptx);
+    static OwlRenderPrograms pathtrace(owlPathtraceModule(), "renderFrame");
     pathtrace.launch(size, lp);
   }
   return;
@@ -91,6 +96,18 @@ void VisionarayRenderer::renderFrame(const dco::Frame &frame,
         state->syncContext, worldID, frameID);
   }
 }
+
+#ifdef WITH_OWL
+void VisionarayRenderer::taaPass(const dco::Frame &frame, int pass)
+{
+  OwlLaunchParams lp{};
+  lp.frame = frame;
+  lp.taaPass = pass;
+  std::unique_lock<std::mutex> l(owlRenderMutex());
+  static OwlRenderPrograms taa(owlPathtraceModule(), "taaPass");
+  taa.launch(frame.size, lp);
+}
+#endif
 
 // Renderer definitions ///////////////////////////////////////////////////////
 
