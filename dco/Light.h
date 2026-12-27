@@ -521,6 +521,7 @@ struct LightPrim
   aabb bounds;
   float3 intensity;
   unsigned lightID; // index into allLights
+  mat3 orientation; // mean of n*transpose(n) over the surface
   bool isSpot;
 };
 
@@ -543,7 +544,12 @@ struct LightCluster
   float variance; // mean squared distance to the center, weighted by intensity
   float3 intensity;
   unsigned parent; // node ID; not valid for the root
+  unsigned next; // node ID to continue at behind the subtree; 0 at the end
   bool hasSpot; // the intensity also depends on the direction
+
+  // Relative intensity towards w is sqrt(dot(w,falloff*w)); that's exact for
+  // flat surfaces, spheres, and points
+  mat3 falloff;
 };
 
 // Accelerator to pick lights by importance //

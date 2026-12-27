@@ -61,6 +61,7 @@ void Triangle::finalize()
   m_triangles.clear();
   m_surfaceArea = 0.f;
   vgeom.bounds.invalidate();
+  vgeom.orientation = mat3(0.f, 0.f, 0.f);
 
   unsigned nextID = 0;
   auto addTriangle = [&](dco::Triangle &tri) {
@@ -72,6 +73,9 @@ void Triangle::finalize()
       tri.prim_id = nextID++;
       m_triangles.push_back(tri);
       m_surfaceArea += area(tri);
+      const float3 n = cross(tri.e1, tri.e2); // twice as long as the area
+      if (length(n) > 0.f)
+        vgeom.orientation = vgeom.orientation + outerProduct(n) * (.5f/length(n));
       vgeom.bounds.insert(get_bounds(tri));
     }
   };

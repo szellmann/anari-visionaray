@@ -313,6 +313,7 @@ static dco::LightPrim makeLightPrim(const dco::Light &light,
   dco::LightPrim prim;
   prim.bounds.invalidate();
   prim.intensity = float3(0.f);
+  prim.orientation = mat3::identity() * (1.f/3.f);
   prim.isSpot = light.type == dco::Light::Spot;
 
   // Surfaces emit to both sides; as seen from a random direction, they have
@@ -331,6 +332,8 @@ static dco::LightPrim makeLightPrim(const dco::Light &light,
     prim.bounds = get_bounds(quad.asQuad.geometry());
     prim.intensity = quad.asQuad.radiance(float3(0.f))
         * area(quad.asQuad.geometry()) * .5f;
+    prim.orientation = outerProduct(normalize(
+        cross(quad.asQuad.geometry().e1, quad.asQuad.geometry().e2)));
   } else if (light.type == dco::Light::Geometry) {
     const dco::Geometry &geom = dcos.geometries[light.asGeometry.geomID];
     const dco::Material &mat = dcos.materials[light.asGeometry.matID];
@@ -340,6 +343,9 @@ static dco::LightPrim makeLightPrim(const dco::Light &light,
       const float scale = cbrtf(fabsf(det(top_left(xfm))));
       prim.intensity = mat.asPhysicallyBased.emissive.rgb
           * geom.surfaceArea * scale * scale * .5f;
+      const mat3 nxfm = transpose(inverse(top_left(xfm)));
+      const mat3 o = nxfm * geom.orientation * transpose(nxfm);
+      prim.orientation = o * (1.f/(o(0,0)+o(1,1)+o(2,2)));
     }
   }
   return prim;
@@ -392,6 +398,7 @@ void VisionarayScene::buildLightBVH()
       cluster.position = prim.bounds.center();
       cluster.variance = norm2(prim.bounds.size())/12.f; // as if evenly filled
       cluster.intensity = prim.intensity;
+      cluster.falloff = prim.orientation;
       cluster.hasSpot = prim.isSpot;
 
       dco::LightRef ref = m_allLights[prim.lightID];
@@ -406,12 +413,25 @@ void VisionarayScene::buildLightBVH()
       cluster.variance = (wl*(l.variance+norm2(l.position-cluster.position))
           + wr*(r.variance+norm2(r.position-cluster.position))) / (wl+wr);
       cluster.intensity = l.intensity + r.intensity;
+      cluster.falloff = l.falloff*(wl/(wl+wr)) + r.falloff*(wr/(wl+wr));
       cluster.hasSpot = l.hasSpot || r.hasSpot;
     }
   }
 
-  for (const dco::LightCluster &cluster : clusters)
-    m_lightClusters.alloc(cluster);
+  // Top down
+  clusters[0].next = 0;
+  for (size_t i=0; i<nodes.size(); ++i) {
+    if (nodes[i].is_inner()) {
+      clusters[nodes[i].get_child(0)].next = nodes[i].get_child(1);
+      clusters[nodes[i].get_child(1)].next = clusters[i].next;
+    }
+    // So far, falloff is the mean orientation. Scale it so the intensity is right
+    // on average: by 4 for flat surfaces, and by 3 if all directions are the same
+    mat3 &o = clusters[i].falloff;
+    const float anisotropy = norm2(o.col0) + norm2(o.col1) + norm2(o.col2);
+    o = o * (2.5f + 1.5f*anisotropy);
+    m_lightClusters.alloc(clusters[i]);
+  }
 }
 
 void VisionarayScene::dispatch()

@@ -25,6 +25,8 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     return result; // happens eg with TLSs of unsupported objects
 
   dco::World world = onDevice.worlds[worldID];
+  if (!rendererState.useLightBVH)
+    world.lightAccel = dco::createLightAccel(); // not valid
 
   hit_record<Ray, primitive<unsigned>> hr;
   if (world.numSurfaces)
@@ -85,16 +87,12 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
     if (rendererState.renderMode == RenderMode::Default) {
       float3 viewDir = -ray.dir;
       auto safe_rcp = [](float f) { return f > 0.f ? 1.f/f : 0.f; };
-      for (unsigned lightID=0; lightID<world.numLights; ++lightID) {
-        const dco::LightRef &lightRef = world.allLights[lightID];
-
-        LightSample ls = sampleLight(onDevice, lightRef, hitPos, ss.random);
-
+      forEachLight(onDevice, world, hitPos, ss.random, [&](const LightSample &ls) {
         float3 lightDir = normalize(ls.dir);
         const float NdotL = fmaxf(0.f,dot(sn,lightDir));
 
         if (NdotL == 0.f || ls.Le == float3(0.f))
-          continue;
+          return;
 
         float3 bsdf = evalMaterial(mv,
                                    gn, sn,
@@ -103,7 +101,7 @@ inline PixelSample renderSample(ScreenSample &ss, Ray ray, unsigned worldID,
                                    normalize(viewDir),
                                    lightDir);
         shadedColor += bsdf * ls.Le * NdotL * safe_rcp(ls.pdf);
-      }
+      });
 
       shadedColor +=
           color * rendererState.ambientColor * rendererState.ambientRadiance;

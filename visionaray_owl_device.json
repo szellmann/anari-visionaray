@@ -256,6 +256,15 @@
           "description": "heat map scaling factor"
         },
         {
+          "name": "useLightBVH",
+          "types": [
+            "ANARI_BOOL"
+          ],
+          "tags": [],
+          "default": true,
+          "description": "shade distant groups of lights as one, with a BVH over the lights"
+        },
+        {
           "name": "volumeSamplingRate",
           "types": ["ANARI_FLOAT32"],
           "tags": [],

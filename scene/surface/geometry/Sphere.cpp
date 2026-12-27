@@ -79,6 +79,7 @@ void Sphere::finalize()
 
   m_surfaceArea = 0.f;
   vgeom.bounds.invalidate();
+  vgeom.orientation = mat3::identity(); // same in all directions
   for (const auto &sphere : m_spheres) {
     m_surfaceArea += area(sphere);
     vgeom.bounds.insert(get_bounds(sphere));

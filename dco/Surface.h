@@ -724,7 +724,9 @@ struct Geometry
   Type type;
   unsigned geomID;
   float surfaceArea;
-  aabb bounds; // only set for types with a surface area
+  // only set for types with a surface area:
+  aabb bounds;
+  mat3 orientation; // sum of area*n*transpose(n)
 
   template <typename Primitive>
   VSNRAY_FUNC

@@ -2116,6 +2116,71 @@ inline float pickLightPDF(
   return pdf;
 }
 
+// If the lights below a node of the light BVH can be shaded as one point light
+VSNRAY_FUNC
+inline bool canMergeLights(
+    const dco::LightAccel &accel, unsigned nodeID, const float3 &pos)
+{
+  const dco::LightCluster &cluster = accel.clusters[nodeID];
+  if (cluster.hasSpot)
+    return false;
+
+  // The lights must be close together compared to their distance, and none of
+  // them much closer to the position than their center
+  const aabb bounds = accel.bvh.node(nodeID).get_bounds();
+  const float3 closest = clamp(pos, bounds.min, bounds.max);
+  const float d2 = norm2(cluster.position-pos);
+  return cluster.variance < .01f*d2 && norm2(closest-pos) > .25f*d2;
+}
+
+// Calls func(LightSample) for all lights; with a valid light accel, distant
+// groups of lights count as one
+template <typename Func>
+VSNRAY_FUNC
+inline void forEachLight(const DeviceObjectRegistry &onDevice,
+    const dco::World &world, const float3 &pos, Random &rnd, Func func)
+{
+  const dco::LightAccel &accel = world.lightAccel;
+
+  if (!accel.isValid()) {
+    for (unsigned lightID=0; lightID<world.numLights; ++lightID)
+      func(sampleLight(onDevice, world.allLights[lightID], pos, rnd));
+    return;
+  }
+
+  unsigned i = 0, nodeID = 0;
+  bool done = false;
+  while (!done) {
+    LightSample ls;
+    unsigned lightID = ~0u;
+    if (i < accel.numInfiniteLights) {
+      lightID = accel.infiniteLights[i++];
+    } else {
+      const bvh_node &node = accel.bvh.node(nodeID);
+      const dco::LightCluster &cluster = accel.clusters[nodeID];
+      if (node.is_leaf()) {
+        lightID = accel.bvh.primitive(node.get_first_primitive()).lightID;
+      } else if (canMergeLights(accel, nodeID, pos)) {
+        ls.dir = cluster.position-pos;
+        ls.dist = length(ls.dir);
+        ls.Le = cluster.intensity
+            * sqrtf(dot(ls.dir, cluster.falloff*ls.dir)) / (norm2(ls.dir)*ls.dist);
+        ls.pdf = 1.f;
+      } else {
+        nodeID = node.get_child(0);
+        continue;
+      }
+      nodeID = cluster.next;
+      done = nodeID == 0;
+    }
+
+    if (dco::validHandle(lightID))
+      ls = sampleLight(onDevice, world.allLights[lightID], pos, rnd);
+
+    func(ls);
+  }
+}
+
 VSNRAY_FUNC
 inline HitRecLight intersectLights(const Ray &ray, unsigned worldID,
     const DeviceObjectRegistry &onDevice, unsigned bounceID)

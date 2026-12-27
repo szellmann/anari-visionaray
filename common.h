@@ -104,6 +104,12 @@ struct LCG
 typedef LCG<4> Random;
 
 VSNRAY_FUNC
+inline mat3 outerProduct(const vec3 &v)
+{
+  return mat3(v*v.x, v*v.y, v*v.z);
+}
+
+VSNRAY_FUNC
 inline vec4 randomColor(unsigned idx)
 {
   unsigned int r = (unsigned int)(idx*13*17 + 0x234235);

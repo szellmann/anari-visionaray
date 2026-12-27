@@ -17,6 +17,7 @@ struct Raycast : public Renderer
 
  private:
   float m_volumeSamplingRate{0.5f};
+  bool m_useLightBVH{true};
 };
 
 } // visionaray
