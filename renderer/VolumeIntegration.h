@@ -428,8 +428,7 @@ inline float rayMarchVolume(ScreenSample &ss,
                             const DeviceObjectRegistry &onDevice,
                             Ray ray,
                             const dco::Volume &vol,
-                            const dco::LightRef *allLights,
-                            unsigned numLights,
+                            const dco::World &world,
                             float3 ambientColor,
                             float ambientRadiance,
                             float samplingRateInv,
@@ -480,17 +479,17 @@ inline float rayMarchVolume(ScreenSample &ss,
 
         if (length(gn) > 1e-10f) {
           auto safe_rcp = [](float f) { return f > 0.f ? 1.f/f : 0.f; };
-          for (unsigned lightID=0; lightID<numLights; ++lightID) {
-            const dco::LightRef &lightRef = allLights[lightID];
+          forEachLight(onDevice, world, /*mergeNodes:*/false, /*tile:*/nullptr, P,
+              [&](const LightSample &ls) {
+            vec3 lightDir = normalize(ls.dir);
+            const float NdotL = fmaxf(0.f,dot(gn,lightDir));
 
-            LightSample ls = sampleLight(onDevice, lightRef, P, ss.random);
+            if (NdotL == 0.f || ls.Le == float3(0.f))
+              return;
 
             MaterialValues mv = {};
             mv.type = dco::Material::Matte;
             mv.baseColor = sample.xyz();
-
-            vec3 lightDir = normalize(ls.dir);
-            const float NdotL = fmaxf(0.f,dot(gn,lightDir));
 
             auto color = evalMaterial(mv,
                                       gn, gn,
@@ -500,7 +499,7 @@ inline float rayMarchVolume(ScreenSample &ss,
                                       lightDir);
             color = color * ls.Le * NdotL * safe_rcp(ls.pdf);
             shadedColor += color;
-          }
+          });
         }
 
         shadedColor += sample.xyz() * ambientColor * ambientRadiance;

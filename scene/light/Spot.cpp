@@ -30,7 +30,9 @@ void Spot::finalize()
 {
   Light::finalize();
 
-  float innerAngle = m_openingAngle - 2.f * m_falloffAngle;
+  // openingAngle is the full angle of the cone
+  float outerAngle = m_openingAngle / 2.f;
+  float innerAngle = outerAngle - m_falloffAngle;
   if (innerAngle < 0.f) {
     reportMessage(ANARI_SEVERITY_WARNING,
         "falloffAngle should be smaller than half of openingAngle");
@@ -41,7 +43,7 @@ void Spot::finalize()
   vlight.asSpot.color = m_color;
   vlight.asSpot.lightIntensity = m_intensity;
 
-  vlight.asSpot.cosOuterAngle = cosf(m_openingAngle);
+  vlight.asSpot.cosOuterAngle = cosf(outerAngle);
   vlight.asSpot.cosInnerAngle = cosf(innerAngle);
 
   dispatch();

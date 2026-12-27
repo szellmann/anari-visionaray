@@ -20,6 +20,20 @@
 
 extern "C" __constant__ visionaray::OwlLaunchParams optixLaunchParams;
 
+OPTIX_RAYGEN_PROGRAM(renderLightTiles)()
+{
+  const visionaray::OwlLaunchParams &lp = optixLaunchParams;
+  const owl::vec2i index = owl::getLaunchIndex();
+
+  visionaray::renderLightTile(index.x, index.y,
+                              lp.frame.size,
+                              lp.worldID,
+                              lp.onDevice,
+                              lp.rendererState,
+                              lp.frame,
+                              lp.cam);
+}
+
 OPTIX_RAYGEN_PROGRAM(renderFrame)()
 {
   const visionaray::OwlLaunchParams &lp = optixLaunchParams;

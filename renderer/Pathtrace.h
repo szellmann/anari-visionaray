@@ -24,6 +24,7 @@ struct Pathtrace : public Renderer
   bool m_taaEnabled{false};
   float m_taaAlpha{0.3f};
   bool m_taaFilter{false};
+  bool m_useLightBVH{true};
 };
 
 } // namespace visionaray

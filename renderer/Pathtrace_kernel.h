@@ -168,6 +168,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
   next.rayType = Miss;
 
   dco::World world = onDevice.worlds[worldID];
+  if (!rendererState.useLightBVH)
+    world.lightAccel = dco::createLightAccel(); // not valid
 
   if (rayType == Radiance) {
 
@@ -210,7 +212,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
           lightPDF = light.asPoint.pdf(ray,hitPos);
         }
 
-        misWeightBSDF = power_heuristic(bsdfSample.pdf,lightPDF/world.numLights);
+        lightPDF *= pickLightPDF(world, hitRec.objID, ray.ori);
+        misWeightBSDF = power_heuristic(bsdfSample.pdf,lightPDF);
       }
 
       next.rayType = Miss;
@@ -338,7 +341,15 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
         float areaPDF = A_prim > 0.f ? 1.f / (geom.primitives.len * A_prim) : 0.f;
         //float lightPDF = LdotNl > 1e-12f ? areaPDF * (ld * ld) / LdotNl : 0.f;
         float lightPDF = areaPDF * (ld * ld) / LdotNl;
-        misWeightBSDF = power_heuristic(bsdfSample.pdf,lightPDF/world.numLights);
+
+        const unsigned geomLight = group.geomLights[hitRec.objID];
+        if (dco::validHandle(geomLight)) {
+          lightPDF *= pickLightPDF(
+              world, world.instLights[hitRec.instID] + geomLight, ray.ori);
+          misWeightBSDF = power_heuristic(bsdfSample.pdf,lightPDF);
+        } else {
+          misWeightBSDF = 1.f; // not sampled as a light
+        }
       }
     }
 
@@ -355,9 +366,8 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
       result.motionVec = motionVector(ss, rendererState, hitPos);
     }
 
-    unsigned lightID
-        = world.numLights > 0 ? uniformSampleOneLight(ss.random, world.numLights) : ~0u;
-    float lWeight = 1.f/world.numLights;
+    float pickPDF;
+    const unsigned lightID = pickLight(world, hitPos, ss.random, pickPDF);
 
     if (dco::validHandle(lightID)) {
       const dco::LightRef &lightRef = world.allLights[lightID];
@@ -372,7 +382,7 @@ void shade(ScreenSample &ss, const Ray &ray, RayType rayType, unsigned worldID,
 
       float bsdfPDF = 0.f;
 
-      const float lightPDF = lightSample.pdf * lWeight;
+      const float lightPDF = lightSample.pdf * pickPDF;
 
       if (hitRec.type == HitRec::Volume)
         shadedColor = hitRec.asVolume.albedo;

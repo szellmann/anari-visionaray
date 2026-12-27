@@ -26,6 +26,7 @@ struct VisionarayScene
   DeviceHandleArray m_volumes;
   DeviceHandleArray m_lights;
   HostDeviceArray<uint32_t> m_objIds;
+  HostDeviceArray<unsigned> m_geomLights; // indices into m_lights, or ~0u
 
   // surfaces and volumes of all instances (only used if type is World!)
   unsigned m_numSurfaces{0};
@@ -34,9 +35,19 @@ struct VisionarayScene
   // flat list of lights (only used if type is World!)
   DeviceObjectArray<dco::LightRef> m_allLights;
 
+  // by instance ID: where the instance's lights start in m_allLights (only
+  // used if type is World!)
+  HostDeviceArray<unsigned> m_instLights;
+
   // the lights rays can hit, as indices into m_allLights (only used if type
   // is World!)
   DeviceObjectArray<unsigned> m_hittableLights;
+
+  // BVH over the lights with distance falloff, and the lights at infinity
+  // as indices into m_allLights (only used if type is World!)
+  DeviceBVH<dco::LightPrim> m_lightBVH;
+  DeviceObjectArray<dco::LightCluster> m_lightClusters;
+  DeviceObjectArray<unsigned> m_infiniteLights;
 
   // managed lights (geometry lights the scene created itself
   // and needs to make sure are properly freed when no longer needed)
@@ -59,11 +70,13 @@ struct VisionarayScene
   VisionarayScene(Type type, VisionarayGlobalState *state);
   ~VisionarayScene();
   void commit();
-  // rebuilds the list of the lights rays can hit, for changed lights
-  void updateHittableLights();
+  // rebuilds the list of the lights rays can hit and the light BVH, for
+  // changed lights
+  void updateLights();
   void reset();
   void release();
   bool isValid() const;
+  bool hasLightBVH() const { return !m_lightClusters.empty(); }
 
   void attachInstance(dco::Instance inst, unsigned userID=~0u);
   void attachSurface(dco::Surface surf, dco::BLS bls, unsigned userID=~0u);
@@ -82,6 +95,7 @@ struct VisionarayScene
 
  private:
   void buildHittableLights();
+  void buildLightBVH();
   void dispatch();
 
   VisionarayGlobalState *deviceState();

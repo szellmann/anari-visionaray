@@ -51,6 +51,11 @@ dco::Sampler Sampler::visionaraySampler() const
   return vsampler;
 }
 
+float3 Sampler::meanColor() const
+{
+  return float3(1.f);
+}
+
 void Sampler::dispatch()
 {
   deviceState()->dcos.samplers.update(vsampler.samplerID, vsampler);

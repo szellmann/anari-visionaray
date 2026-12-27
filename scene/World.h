@@ -32,7 +32,7 @@ struct World : public Object
   void rebuildBLSs();
   void recommitBLSs();
   void rebuildTLS();
-  void updateHittableLights();
+  void updateLights();
   void cleanup();
 
   helium::ChangeObserverPtr<ObjectArray> m_zeroSurfaceData;

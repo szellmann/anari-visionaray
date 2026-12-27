@@ -72,8 +72,13 @@ void VisionarayRenderer::renderFrame(const dco::Frame &frame,
   OwlLaunchParams lp{state->onDevice, rendererState, frame, cam, worldID, frameID};
   std::unique_lock<std::mutex> l(owlRenderMutex());
   if (type == Raycast) {
-    static OwlRenderPrograms raycast(
-        owlModuleCreate(owlDeviceContext(), Raycast_optix_ptx), "renderFrame");
+    static OWLModule module
+        = owlModuleCreate(owlDeviceContext(), Raycast_optix_ptx);
+    if (frame.lightTiles) {
+      static OwlRenderPrograms lightTiles(module, "renderLightTiles");
+      lightTiles.launch(dco::LightTile::count(size), lp);
+    }
+    static OwlRenderPrograms raycast(module, "renderFrame");
     raycast.launch(size, lp);
   } else if (type == Pathtrace) {
     static OwlRenderPrograms pathtrace(owlPathtraceModule(), "renderFrame");
@@ -87,6 +92,11 @@ void VisionarayRenderer::renderFrame(const dco::Frame &frame,
   DevicePointer<dco::Frame> framePtr(&frame);
   DevicePointer<dco::Camera> camPtr(&cam);
   if (type == Raycast) {
+    if (frame.lightTiles) {
+      asRaycast.renderLightTiles(
+          onDevicePtr, rendererStatePtr, framePtr, camPtr, size,
+          state->syncContext, worldID);
+    }
     asRaycast.renderFrame(
         onDevicePtr, rendererStatePtr, framePtr, camPtr, size,
         state->syncContext, worldID, frameID);

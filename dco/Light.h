@@ -5,6 +5,7 @@
 
 // visionaray
 #include "visionaray/area_light.h"
+#include "visionaray/bvh.h"
 #include "visionaray/directional_light.h"
 #include "visionaray/sampling.h"
 // ours
@@ -223,7 +224,7 @@ struct Light
         const float3 L = position-refPoint;
 
         LightSample result;
-        result.Le = intensity(L);
+        result.Le = intensity(L) / norm2(L);
         result.dir = L;
         result.Nl = normalize(
             float3(rng() * 2.f - 1.f, rng() * 2.f - 1.f, rng() * 2.f - 1.f));
@@ -511,7 +512,91 @@ struct LightRef
 {
   unsigned lightID;
   unsigned instID;
+  unsigned nodeID; // leaf in the light BVH, or ~0u
 };
+
+// Light with distance falloff, to build a BVH over them
+struct LightPrim
+{
+  aabb bounds;
+  float3 intensity;
+  unsigned lightID; // index into allLights
+  mat3 orientation; // mean of n*transpose(n) over the surface
+  bool isSpot;
+};
+
+VSNRAY_FUNC
+inline aabb get_bounds(const LightPrim &prim)
+{
+  return prim.bounds;
+}
+
+inline void split_primitive(
+    aabb &L, aabb &R, float plane, int axis, const LightPrim &prim)
+{
+  assert(0);
+}
+
+// The lights below a node of the light BVH, taken together
+struct LightCluster
+{
+  float3 position; // center, weighted by intensity
+  float variance; // mean squared distance to the center, weighted by intensity
+  float3 intensity;
+  unsigned parent; // node ID; not valid for the root
+  unsigned next; // node ID to continue at behind the subtree; 0 at the end
+  bool hasSpot; // the intensity also depends on the direction
+
+  // Relative intensity towards w is sqrt(dot(w,falloff*w)); that's exact for
+  // flat surfaces, spheres, and points
+  mat3 falloff;
+};
+
+// Accelerator to pick lights by importance //
+
+struct LightAccel
+{
+  typedef bvh_ref_t<LightPrim, bvh_node> BVH;
+
+  BVH bvh; // over the lights with distance falloff
+  LightCluster *clusters; // one per node of the BVH
+
+  // the lights at infinity, as indices into allLights
+  unsigned *infiniteLights;
+  unsigned numInfiniteLights;
+
+  VSNRAY_FUNC
+  inline bool isValid() const
+  {
+    return bvh.num_nodes() > 0 && clusters;
+  }
+};
+
+// The lights to shade the surfaces with that are visible in a screen tile
+struct LightTile
+{
+  enum { Size = 16, MaxLights = 1023 };
+  enum : unsigned { NodeBit = 0x80000000u };
+
+  aabb bounds; // the lights are for positions in here; invalid if too many
+  unsigned numLights;
+  unsigned lights[MaxLights]; // index into allLights, or light BVH node | NodeBit
+
+  // Number of tiles in a frame
+  VSNRAY_FUNC
+  inline static uint2 count(uint2 size)
+  {
+    return uint2((size.x+Size-1)/Size, (size.y+Size-1)/Size);
+  }
+};
+
+VSNRAY_FUNC
+inline LightAccel createLightAccel()
+{
+  LightAccel accel;
+  memset(&accel,0,sizeof(accel));
+  return accel;
+}
 
 } // namespace visionaray::dco
 

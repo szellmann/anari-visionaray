@@ -313,6 +313,13 @@ void Frame::renderFrame()
       int frameID = (int)vframe.frameCounter++; // modify the member here!
       auto worldID = scene.m_worldID;
 
+      if (rend.type == VisionarayRenderer::Raycast
+          && rend.rendererState.mergeLightBVHNodes && scene.hasLightBVH()) {
+        const uint2 numTiles = dco::LightTile::count(size);
+        m_lightTiles.resize(numTiles.x * size_t(numTiles.y));
+        frame.lightTiles = m_lightTiles.data();
+      }
+
       rend.renderFrame(frame, cam, size, state, worldID, frameID);
 
       rend.rendererState.prevMV = rend.rendererState.currMV;

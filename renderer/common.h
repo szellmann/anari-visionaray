@@ -74,6 +74,9 @@ struct RendererState
   mat4 prevPR{mat4::identity()};
   mat4 currMV{mat4::identity()};
   mat4 currPR{mat4::identity()};
+  // Lights
+  bool useLightBVH{true}; // path tracer
+  bool mergeLightBVHNodes{true}; // ray caster
   // Volume
   float volumeSamplingRateInv{2.0f};
   // AO
@@ -2033,6 +2036,230 @@ inline dco::Light getLight(const dco::LightRef *lightRefs, unsigned lightID,
   if (dco::validHandle(lightRefs[lightID].instID))
     xfm = onDevice.instances[lightRefs[lightID].instID].xfms[0];
   return xfmLight(onDevice.lights[lightRefs[lightID].lightID], xfm);
+}
+
+// Importance of a node of the light BVH for a position
+VSNRAY_FUNC
+inline float lightImportance(
+    const dco::LightAccel &accel, unsigned nodeID, const float3 &pos)
+{
+  const dco::LightCluster &cluster = accel.clusters[nodeID];
+  // mean squared distance to the lights
+  const float d2 = norm2(cluster.position-pos) + cluster.variance;
+  return max_element(cluster.intensity) / fmaxf(d2, 1e-12f);
+}
+
+// Probability to descend to the first of two siblings in the light BVH
+VSNRAY_FUNC
+inline float firstChildPDF(
+    const dco::LightAccel &accel, unsigned firstChild, const float3 &pos)
+{
+  const float a = lightImportance(accel, firstChild, pos);
+  const float b = lightImportance(accel, firstChild+1, pos);
+  return a+b > 0.f ? a/(a+b) : .5f;
+}
+
+// Picks a light by its importance for the position, where each light at
+// infinity has the same probability as all others together. Without a valid
+// light accel, all lights have the same probability. Returns the index into
+// allLights, or ~0u
+VSNRAY_FUNC
+inline unsigned pickLight(
+    const dco::World &world, const float3 &pos, Random &rnd, float &pdf)
+{
+  const dco::LightAccel &accel = world.lightAccel;
+
+  if (!accel.isValid()) {
+    pdf = 1.f/world.numLights;
+    return world.numLights > 0 ? uniformSampleOneLight(rnd, world.numLights) : ~0u;
+  }
+
+  pdf = 1.f/(accel.numInfiniteLights+1);
+  const unsigned i = uniformSampleOneLight(rnd, accel.numInfiniteLights+1);
+  if (i < accel.numInfiniteLights)
+    return accel.infiniteLights[i];
+
+  unsigned nodeID = 0;
+  while (accel.bvh.node(nodeID).is_inner()) {
+    nodeID = accel.bvh.node(nodeID).get_child(0);
+    const float p = firstChildPDF(accel, nodeID, pos);
+    if (rnd() < p) {
+      pdf *= p;
+    } else {
+      pdf *= 1.f-p;
+      nodeID++;
+    }
+  }
+  return accel.bvh.primitive(accel.bvh.node(nodeID).get_first_primitive()).lightID;
+}
+
+// The probability that pickLight() picks the light
+VSNRAY_FUNC
+inline float pickLightPDF(
+    const dco::World &world, unsigned lightID, const float3 &pos)
+{
+  const dco::LightAccel &accel = world.lightAccel;
+
+  if (!accel.isValid())
+    return 1.f/world.numLights;
+
+  float pdf = 1.f/(accel.numInfiniteLights+1);
+
+  unsigned nodeID = world.allLights[lightID].nodeID;
+  if (!dco::validHandle(nodeID)) // at infinity
+    return pdf;
+
+  while (nodeID != 0) {
+    const unsigned parent = accel.clusters[nodeID].parent;
+    const unsigned firstChild = accel.bvh.node(parent).get_child(0);
+    const float p = firstChildPDF(accel, firstChild, pos);
+    pdf *= nodeID == firstChild ? p : 1.f-p;
+    nodeID = parent;
+  }
+  return pdf;
+}
+
+// If the lights below a node of the light BVH can be shaded as one point light,
+// for positions in the box
+VSNRAY_FUNC
+inline bool canMergeLights(
+    const dco::LightAccel &accel, unsigned nodeID, const aabb &box)
+{
+  const dco::LightCluster &cluster = accel.clusters[nodeID];
+  if (cluster.hasSpot)
+    return false;
+
+  // The lights must be close together compared to their distance, and none of
+  // them much closer to the box than their center
+  const aabb bounds = accel.bvh.node(nodeID).get_bounds();
+  const float3 gap = max(float3(0.f), max(bounds.min-box.max, box.min-bounds.max));
+  const float3 closest = clamp(cluster.position, box.min, box.max);
+  const float d2 = norm2(cluster.position-closest);
+  return cluster.variance < .01f*d2 && norm2(gap) > .25f*d2;
+}
+
+// The lights below a node of the light BVH as one point light
+VSNRAY_FUNC
+inline LightSample mergeLights(const dco::LightCluster &cluster, const float3 &pos)
+{
+  LightSample ls;
+  ls.dir = cluster.position-pos;
+  ls.dist = length(ls.dir);
+  // close to large lights, the distance is as good as the light's size
+  const float d2 = fmaxf(norm2(ls.dir), cluster.variance);
+  ls.Le = cluster.intensity
+      * sqrtf(dot(ls.dir, cluster.falloff*ls.dir)) / (d2*ls.dist);
+  ls.pdf = 1.f;
+  return ls;
+}
+
+// Like sampleLight(), but without noise: area lights only have one sample, at
+// their center. HDRIs don't count as lights
+VSNRAY_FUNC
+inline LightSample lightCenterSample(const DeviceObjectRegistry &onDevice,
+    const dco::World &world, unsigned lightID, const float3 &pos)
+{
+  const dco::LightRef &lightRef = world.allLights[lightID];
+  const dco::Light::Type type = onDevice.lights[lightRef.lightID].type;
+
+  LightSample ls{};
+  if (type == dco::Light::Spot) {
+    auto center = []() { return .5f; };
+    ls = getLight(world.allLights, lightID, onDevice).asSpot.sample(pos, center);
+  } else if (type == dco::Light::Directional) {
+    const dco::Light light = getLight(world.allLights, lightID, onDevice);
+    ls.dir = light.asDirectional.direction();
+    ls.dist = FLT_MAX;
+    ls.Le = light.asDirectional.intensity(pos);
+    ls.pdf = 1.f;
+  } else if (dco::validHandle(lightRef.nodeID)) {
+    ls = mergeLights(world.lightAccel.clusters[lightRef.nodeID], pos);
+  }
+  return ls;
+}
+
+// Fills the tile with the lights for positions inside its bounds
+VSNRAY_FUNC
+inline void gatherLights(const dco::World &world, dco::LightTile &tile)
+{
+  const dco::LightAccel &accel = world.lightAccel;
+  unsigned n = 0;
+  for (; n<accel.numInfiniteLights && n<dco::LightTile::MaxLights; ++n)
+    tile.lights[n] = accel.infiniteLights[n];
+
+  unsigned nodeID = 0;
+  do {
+    const bvh_node &node = accel.bvh.node(nodeID);
+    const bool isLeaf = node.is_leaf();
+    if (!isLeaf && !canMergeLights(accel, nodeID, tile.bounds)) {
+      nodeID = node.get_child(0);
+      continue;
+    }
+    if (n == dco::LightTile::MaxLights) {
+      tile.bounds.invalidate();
+      break;
+    }
+    tile.lights[n++] = isLeaf
+        ? accel.bvh.primitive(node.get_first_primitive()).lightID
+        : nodeID | dco::LightTile::NodeBit;
+    nodeID = accel.clusters[nodeID].next;
+  } while (nodeID != 0);
+  tile.numLights = n;
+}
+
+// Calls func(LightSample) for all lights, without noise; if mergeNodes is set,
+// distant groups of lights count as one. The tile is optional
+template <typename Func>
+VSNRAY_FUNC
+inline void forEachLight(const DeviceObjectRegistry &onDevice,
+    const dco::World &world, bool mergeNodes, const dco::LightTile *tile,
+    const float3 &pos, Func func)
+{
+  const dco::LightAccel &accel = world.lightAccel;
+
+  if (tile && tile->bounds.contains(pos)) {
+    for (unsigned i=0; i<tile->numLights; ++i) {
+      const unsigned id = tile->lights[i];
+      func(id & dco::LightTile::NodeBit
+          ? mergeLights(accel.clusters[id & ~dco::LightTile::NodeBit], pos)
+          : lightCenterSample(onDevice, world, id, pos));
+    }
+    return;
+  }
+
+  if (!mergeNodes || !accel.isValid()) {
+    for (unsigned lightID=0; lightID<world.numLights; ++lightID)
+      func(lightCenterSample(onDevice, world, lightID, pos));
+    return;
+  }
+
+  unsigned i = 0, nodeID = 0;
+  bool done = false;
+  while (!done) {
+    LightSample ls;
+    unsigned lightID = ~0u;
+    if (i < accel.numInfiniteLights) {
+      lightID = accel.infiniteLights[i++];
+    } else {
+      const bvh_node &node = accel.bvh.node(nodeID);
+      const dco::LightCluster &cluster = accel.clusters[nodeID];
+      if (node.is_leaf()) {
+        lightID = accel.bvh.primitive(node.get_first_primitive()).lightID;
+      } else if (canMergeLights(accel, nodeID, aabb(pos,pos))) {
+        ls = mergeLights(cluster, pos);
+      } else {
+        nodeID = node.get_child(0);
+        continue;
+      }
+      nodeID = cluster.next;
+      done = nodeID == 0;
+    }
+
+    if (dco::validHandle(lightID))
+      ls = lightCenterSample(onDevice, world, lightID, pos);
+
+    func(ls);
+  }
 }
 
 VSNRAY_FUNC

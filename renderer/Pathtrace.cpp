@@ -25,6 +25,7 @@ void Pathtrace::commitParameters()
   m_taaFilter = getParam<bool>("taaFilter", false);
   m_taaEnabled = getParam<bool>("taa", false) || m_taaFilter;
   m_taaAlpha = getParam<float>("taaAlpha", 0.3f);
+  m_useLightBVH = getParam<bool>("useLightBVH", true);
 }
 
 void Pathtrace::finalize()
@@ -44,6 +45,7 @@ void Pathtrace::finalize()
   vrend.rendererState.taaEnabled = m_taaEnabled;
   vrend.rendererState.taaAlpha = m_taaAlpha;
   vrend.rendererState.taaFilter = m_taaFilter;
+  vrend.rendererState.useLightBVH = m_useLightBVH;
 }
 
 } // namespace visionaray

@@ -95,6 +95,7 @@ struct Frame
   uint32_t *objIdBuffer;
   uint32_t *instIdBuffer;
   float4 *accumBuffer;
+  struct LightTile *lightTiles; // optional
 
   struct {
     bool enabled;

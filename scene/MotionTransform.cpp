@@ -50,9 +50,9 @@ void MotionTransform::visionarayInstanceUpdate()
   vinstance.theBVH = group()->visionarayScene().refBVH();
   vinstance.xfms = m_xfms.devicePtr();
   vinstance.normalXfms = m_normalXfms.devicePtr();
-#ifdef WITH_OWL
   // only used on the host, to build the accels
   vinstance.hostXfms = m_xfms.data();
+#ifdef WITH_OWL
   vinstance.affineInv = m_affineInv.data();
   vinstance.transInv = m_transInv.data();
 #else

@@ -163,6 +163,20 @@ inline void owlReleaseGroup(OWLGroup group)
 }
 #endif
 
+#ifdef WITH_OWL
+namespace detail {
+
+// so that bvh_t can use DeviceArray
+template <typename T>
+struct vector_traits<DeviceArray<T>>
+{
+  template <typename U>
+  using rebind = DeviceArray<U>;
+};
+
+} // namespace detail
+#endif
+
 template<typename P>
 struct DeviceBVH
 {
@@ -178,7 +192,11 @@ struct DeviceBVH
   typedef bvh8<P> DeviceBVH8;
   typedef hip_cwbvh<P> DeviceCWBVH;
 #else
+#ifdef WITH_OWL
+  typedef bvh_t<DeviceArray<P>, DeviceArray<bvh_node>> DeviceBVH2;
+#else
   typedef bvh<P> DeviceBVH2;
+#endif
   typedef bvh4<P> DeviceBVH4;
   typedef bvh8<P> DeviceBVH8;
   typedef cwbvh<P> DeviceCWBVH;
@@ -582,6 +600,11 @@ void DeviceBVH<P>::rebuildDeviceBVH2() {
     return;
   }
 
+#if defined(WITH_OWL) && !defined(WITH_CUDA)
+  // No GPU builder
+  rebuildHostBVH2(m_flags & BVH_FLAG_PREFER_FAST_BUILD ? -1 : 1);
+  copyBVH(m_deviceBVH2, m_hostBVH2);
+#else
   if (m_flags & BVH_FLAG_PREFER_FAST_BUILD) {
     P *dPrimitives{nullptr};
 #if defined(WITH_CUDA)
@@ -636,6 +659,7 @@ void DeviceBVH<P>::rebuildDeviceBVH2() {
 
     copyBVH(m_deviceBVH2, m_hostBVH2);
   }
+#endif
 
   // Only synchronize if app won't do it for us!
   if (!(m_flags & BVH_FLAG_NO_STREAM_SYNCHRONIZE)) {
@@ -914,6 +938,16 @@ inline void DeviceBVH<P>::copyBVH(DST_T &dst, const SRC_T &src) {
                                sizeof(src.primitives()[0])*src.primitives().size(),
                                hipMemcpyDefault,
                                deviceState()->syncContext->copyStream));
+#elif defined(WITH_OWL)
+  dst.nodes().resize(src.nodes().size());
+  dst.primitives().resize(src.primitives().size());
+
+  deviceMemcpy(dst.nodes().data(), src.nodes().data(),
+               sizeof(src.nodes()[0])*src.nodes().size(),
+               deviceState()->syncContext);
+  deviceMemcpy(dst.primitives().data(), src.primitives().data(),
+               sizeof(src.primitives()[0])*src.primitives().size(),
+               deviceState()->syncContext);
 #else
   dst = DST_T(src);
 #endif
