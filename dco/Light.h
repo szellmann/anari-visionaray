@@ -223,7 +223,7 @@ struct Light
         const float3 L = position-refPoint;
 
         LightSample result;
-        result.Le = intensity(L);
+        result.Le = intensity(L) / norm2(L);
         result.dir = L;
         result.Nl = normalize(
             float3(rng() * 2.f - 1.f, rng() * 2.f - 1.f, rng() * 2.f - 1.f));
