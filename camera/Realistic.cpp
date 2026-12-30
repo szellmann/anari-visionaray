@@ -32,6 +32,8 @@ Realistic::Realistic(VisionarayGlobalState *s)
   , m_filmLogExposure(this)
   , m_filmDevelopmentTime(this)
   , m_filmDensity(this)
+  , m_printLogExposure(this)
+  , m_printDensity(this)
 {
   vcam.type = dco::Camera::Realistic;
 }
@@ -51,12 +53,20 @@ void Realistic::commitParameters()
   m_filmLogExposure = getParamObject<Array1D>("filmLogExposure");
   m_filmDevelopmentTime = getParamObject<Array1D>("filmDevelopmentTime");
   m_filmDensity = getParamObject<Array1D>("filmDensity");
-  m_filmSensitivity = getParam<vec3f>("filmSensitivity", vec3f(1.f/3.f));
+  // A single layer is a matrix with three equal rows
+  const vec3f sensitivity = getParam<vec3f>("filmSensitivity", vec3f(1.f/3.f));
+  m_filmSensitivity = getParam<mat3>("filmSensitivity",
+      mat3(vec3f(sensitivity.x), vec3f(sensitivity.y), vec3f(sensitivity.z)));
   m_filmSpeed = getParam<float>("filmSpeed", 100.f);
-  m_filmGranularity = getParam<float>("filmGranularity", 0.f);
+  m_filmGranularity = getParam<vec3f>("filmGranularity",
+      vec3f(getParam<float>("filmGranularity", 0.f)));
   m_filmGrainSize = getParam<float>("filmGrainSize", 10.f);
-  m_filmHalation = getParam<float>("filmHalation", 0.f);
+  m_filmHalation = getParam<vec3f>("filmHalation",
+      vec3f(getParam<float>("filmHalation", 0.f)));
   m_filmBaseThickness = getParam<float>("filmBaseThickness", 130.f);
+  m_printLogExposure = getParamObject<Array1D>("printLogExposure");
+  m_printDensity = getParamObject<Array1D>("printDensity");
+  m_printColor = getParam<mat3>("printColor", mat3::identity());
   m_filmScratches = getParam<float>("filmScratches", 0.f);
   m_filmFrame = getParam<int>("filmFrame", -1);
   m_developmentTime = getParam<float>("developmentTime", 0.f);
@@ -167,8 +177,11 @@ void Realistic::finalizeFilm(float fNumber)
     return;
   }
 
-  const float *logH = m_filmLogExposure->beginAs<float>();
-  const float *density = m_filmDensity->beginAs<float>();
+  // Single densities are for black-and-white film
+  auto densityAt = [](const Array1D &array, int i) {
+    return array.elementType() == ANARI_FLOAT32_VEC3
+        ? array.beginAs<vec3f>()[i] : vec3f(array.beginAs<float>()[i]);
+  };
 
   // Piecewise linear, clamped: index of the segment, and position in it
   auto find = [](const float *x, int n, float v, float &frac) {
@@ -179,6 +192,7 @@ void Realistic::finalizeFilm(float fNumber)
     return i;
   };
 
+  const float *logH = m_filmLogExposure->beginAs<float>();
   int ti = 0;
   float tf = 0.f;
   if (numTimes > 1) {
@@ -188,33 +202,65 @@ void Realistic::finalizeFilm(float fNumber)
 
   auto negative = [&](float h) {
     float hf;
-    const int hi = find(logH, numH, h, hf);
-    const float *d = density + hi*numTimes + ti;
-    const float d0 = lerp_r(d[0], d[numTimes], hf);
-    return tf > 0.f ? lerp_r(d0, lerp_r(d[1], d[numTimes+1], hf), tf) : d0;
+    const int i = find(logH, numH, h, hf) * numTimes + ti;
+    auto atTime = [&](int t) {
+      return lerp_r(densityAt(*m_filmDensity, i+t),
+          densityAt(*m_filmDensity, i+t+numTimes), hf);
+    };
+    return tf > 0.f ? lerp_r(atTime(0), atTime(1), tf) : atTime(0);
   };
 
-  // The print film; a typical S-curve with a contrast of 2.5, not measured.
+  m_film.color = m_filmDensity->elementType() == ANARI_FLOAT32_VEC3;
+
   // The lab chooses the light for the print such that a gray card appears with
   // its reflectance of 18%, if exposed according to an exposure meter, which
-  // aims at a luminance of 12.5 * N^2 / (exposure time * speed)
-  m_film.printMaxDensity = 3.1f;
-  m_film.printSlope = 1.4f;
+  // aims at a luminance of 12.5 * N^2 / (exposure time * speed). For color film,
+  // that is the red, green and blue light, so the gray card is gray
   const float grayDensity = -log10f(.18f);
-  const float grayLogH
-      = -log10f(m_film.printMaxDensity/grayDensity - 1.f) / m_film.printSlope;
-  m_film.printLight = grayLogH + negative(
+  const vec3f grayNegative = negative(
       log10f(constants::pi<float>() / 4.f * 12.5f / m_filmSpeed));
+
+  const int numPrint = m_printLogExposure && m_printDensity
+      ? (int)std::min(m_printLogExposure->size(), m_printDensity->size()) : 0;
+  auto print = [&](float density, int c) {
+    if (numPrint < 2) {
+      // A typical S-curve, not measured, with a contrast of 2.5; for color, an
+      // approximation of Kodak Vision 2383
+      const float maxDensity = m_film.color ? 4.1f : 3.1f;
+      const float slope = m_film.color ? 1.75f : 1.4f;
+      const float grayLogH = -log10f(maxDensity/grayDensity - 1.f) / slope;
+      return maxDensity / (1.f
+          + powf(10.f, -slope * (grayLogH + grayNegative[c]-density)));
+    }
+
+    const float *h = m_printLogExposure->beginAs<float>();
+    int i = 0;
+    while (i < numPrint-2 && densityAt(*m_printDensity, i+1)[c] < grayDensity)
+      ++i;
+    const float d0 = densityAt(*m_printDensity, i)[c];
+    const float d1 = densityAt(*m_printDensity, i+1)[c];
+    const float grayLogH = h[i] + (h[i+1]-h[i]) * (grayDensity-d0) / (d1-d0);
+
+    float f;
+    i = find(h, numPrint, grayLogH + grayNegative[c]-density, f);
+    return lerp_r(densityAt(*m_printDensity, i)[c],
+        densityAt(*m_printDensity, i+1)[c], f);
+  };
 
   m_film.minLogH = logH[0];
   m_film.maxLogH = logH[numH-1];
-  m_filmCurve.resize(dco::Film::CurveSize);
-  for (int i=0; i<dco::Film::CurveSize; ++i) {
-    const float h = lerp_r(m_film.minLogH, m_film.maxLogH,
-        i / float(dco::Film::CurveSize-1));
-    m_filmCurve[i] = negative(h);
+  const int numCurve = dco::Film::CurveSize;
+  m_filmCurves.resize(2*numCurve);
+  for (int i=0; i<numCurve; ++i) {
+    const float f = i / float(numCurve-1);
+    m_filmCurves[i] = negative(lerp_r(m_film.minLogH, m_film.maxLogH, f));
+    const float density = f * dco::Film::PrintRange;
+    m_filmCurves[numCurve+i]
+        = vec3f(print(density, 0), print(density, 1), print(density, 2));
   }
-  m_film.curve = m_filmCurve.devicePtr();
+  m_film.curve = m_filmCurves.devicePtr();
+  m_film.printCurve = m_film.curve + numCurve;
+  m_film.printColor = m_printColor;
 
   // Measured through a hole with a diameter of 48 um
   m_film.granularity = m_filmGranularity * .001f

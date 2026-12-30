@@ -246,9 +246,8 @@ void Frame::setupFilm()
   if (vframe.film.frame < 0)
     vframe.film.frame = m_filmFrame++;
 
-  // Needs the accumulated image
-  if (vframe.film.halation > 0.f && vframe.film.baseThickness > 0.f
-      && (vframe.taa.enabled || vframe.stochasticRendering)) {
+  if (max_element(vframe.film.halation) > 0.f
+      && vframe.film.baseThickness > 0.f) {
     const int cellSize = std::max(1,
         int(roundf(.45f*vframe.film.baseThickness / vframe.film.pixelSize)));
     const int2 size((vframe.size.x + cellSize-1) / cellSize,
@@ -468,8 +467,7 @@ void Frame::renderFrame()
 #endif
     }
 
-    if (frame.film.curve && (frame.taa.enabled || frame.stochasticRendering)
-        && (!newSamples || frame.halation.out)) {
+    if (frame.film.curve) {
       // With TAA, there already is halation; and with its filter, the image is
       // developed, too
       if (newSamples && !frame.taa.enabled)

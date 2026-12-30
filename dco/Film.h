@@ -7,24 +7,29 @@
 
 namespace visionaray::dco {
 
-// Black-and-white film, from exposure to the projected print //
+// Film, from exposure to the projected print. Black-and-white film is treated
+// like color film where all three layers are the same //
 
 struct Film
 {
   enum { CurveSize = 256 };
 
-  // Density of the developed negative over log10 of the exposure in lux seconds,
-  // for minLogH to maxLogH; null if there is no film
-  const float *curve;
+  // Densities of the developed negative over log10 of the exposure in lux
+  // seconds, for minLogH to maxLogH; null if there is no film. The elements are
+  // for the layers that are sensitive to red, green and blue
+  const float3 *curve;
   float minLogH, maxLogH;
-  float3 exposure; // lux seconds per unit of radiance, for red, green and blue
+  mat3 exposure; // of the layers in lux seconds, from linear RGB
+  bool color; // else, all layers are the same
 
-  // The print film: an S-curve over the light that comes through the negative
-  float printMaxDensity, printSlope, printLight;
+  // Densities of the print, over those of the negative from 0 to PrintRange
+  enum { PrintRange = 4 };
+  const float3 *printCurve;
+  mat3 printColor; // linear RGB, from the transmittances of the print
 
   // Grain: rms of the density over an area of 1 um^2, for a density of 1. It is
   // the same all over clumps of the grain size
-  float granularity;
+  float3 granularity;
   float grainSize; // um
   float pixelSize; // um on the film
   int frame; // each has its own grain; -1: set by the frame
@@ -35,14 +40,14 @@ struct Film
 
   // Halation: light that passes the emulsion, and is reflected by the back of
   // the film base
-  float halation; // the fraction of the light that comes back
+  float3 halation; // the fraction of the light that comes back
   float baseThickness; // um
 
   // Exposure in lux seconds
   VSNRAY_FUNC
-  inline float expose(float4 color) const
+  inline float3 expose(float4 color) const
   {
-    return fmaxf(dot(color.xyz(), exposure), 0.f);
+    return max(exposure * color.xyz(), float3(0.f));
   }
 
   // How much of the reflected light arrives at a distance (in um), relative to
@@ -58,32 +63,39 @@ struct Film
   }
 
   VSNRAY_FUNC
-  inline float4 develop(float H, float alpha, int x, int y) const
+  inline float4 develop(float3 H, float alpha, int x, int y) const
   {
-    const float logH = log10f(fmaxf(H, 1e-10f));
-    const float f = fminf(fmaxf((logH-minLogH)/(maxLogH-minLogH), 0.f), 1.f)
-        * (CurveSize-1);
-    const int i = min(int(f), CurveSize-2);
-    float density = lerp_r(curve[i], curve[i+1], f-i);
+    const float clump = fmaxf(grainSize, pixelSize);
+    const float scratch
+        = scratches > 0.f ? scratchedOff(x * pixelSize, y * pixelSize) : 0.f;
 
-    if (granularity > 0.f) {
-      const float clump = fmaxf(grainSize, pixelSize);
-      density += granularity / clump * sqrtf(fmaxf(density-curve[0], 0.f))
-          * grainNoise(x * pixelSize/clump, y * pixelSize/clump);
+    float3 transmittance;
+    float density = 0.f;
+    for (int c=0; c<3; ++c) {
+      if (c == 0 || color) {
+        const float logH = log10f(fmaxf(H[c], 1e-10f));
+        density = lookup(curve, c, (logH-minLogH) / (maxLogH-minLogH));
+
+        if (granularity[c] > 0.f) {
+          density += granularity[c] / clump
+              * sqrtf(fmaxf(density-curve[0][c], 0.f))
+              * grainNoise(x * pixelSize/clump, y * pixelSize/clump, c);
+        }
+
+        density *= 1.f - scratch;
+      }
+      transmittance[c] = powf(10.f, -lookup(printCurve, c, density / PrintRange));
     }
-
-    if (scratches > 0.f)
-      density *= 1.f - scratchedOff(x * pixelSize, y * pixelSize);
-
-    return float4(float3(print(density)), alpha);
+    return float4(max(printColor * transmittance, float3(0.f)), alpha);
   }
 
-  // Transmittance of the print, for a density of the negative
+  // Linear interpolation, for a position from 0 to 1
   VSNRAY_FUNC
-  inline float print(float density) const
+  static inline float lookup(const float3 *values, int c, float pos)
   {
-    return powf(10.f, -printMaxDensity
-        / (1.f + powf(10.f, -printSlope * (printLight-density))));
+    const float f = fminf(fmaxf(pos, 0.f), 1.f) * (CurveSize-1);
+    const int i = min(int(f), CurveSize-2);
+    return lerp_r(values[i][c], values[i+1][c], f-i);
   }
 
   // Fraction of the emulsion that is missing in a pixel at a position in um.
@@ -136,7 +148,7 @@ struct Film
   // Normally distributed numbers on a grid, interpolated in between so that the
   // variance stays 1
   VSNRAY_FUNC
-  inline float grainNoise(float x, float y) const
+  inline float grainNoise(float x, float y, int layer) const
   {
     const int ix = int(x), iy = int(y);
     const float fx = x-ix, fy = y-iy;
@@ -146,7 +158,7 @@ struct Film
       for (int i=0; i<2; ++i) {
         const float w = wx[i] * wy[j];
         if (w == 0.f) continue;
-        sum += w * grainNormal(ix+i, iy+j);
+        sum += w * grainNormal(ix+i, iy+j, layer);
         sumSqr += w*w;
       }
     }
@@ -154,9 +166,10 @@ struct Film
   }
 
   VSNRAY_FUNC
-  inline float grainNormal(int x, int y) const
+  inline float grainNormal(int x, int y, int layer) const
   {
-    const unsigned h1 = hash(hash(hash(unsigned(x)) + unsigned(y)) + unsigned(frame));
+    const unsigned h1 = hash(hash(hash(unsigned(x) + (unsigned(layer) << 24)) + unsigned(y))
+        + unsigned(frame));
     const unsigned h2 = hash(h1);
     const float u1 = ((h1 >> 8) + 1) / 16777217.f, u2 = (h2 >> 8) / 16777216.f;
     return sqrtf(-2.f * logf(u1)) * cosf(constants::two_pi<float>() * u2);

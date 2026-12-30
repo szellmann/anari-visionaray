@@ -120,16 +120,16 @@
                     "description" : "ISO speed of the film"
                 }, {
                     "name" : "filmSensitivity",
-                    "types" : ["ANARI_FLOAT32_VEC3"],
+                    "types" : ["ANARI_FLOAT32_VEC3", "ANARI_FLOAT32_MAT3"],
                     "tags" : [],
                     "default" : [0.333333, 0.333333, 0.333333],
-                    "description" : "sensitivity of the film to red, green and blue light"
+                    "description" : "sensitivity of the film to red, green and blue light; for color film, a matrix from linear RGB to the exposures of its red, green and blue sensitive layers"
                 }, {
                     "name" : "filmGranularity",
-                    "types" : ["ANARI_FLOAT32"],
+                    "types" : ["ANARI_FLOAT32", "ANARI_FLOAT32_VEC3"],
                     "tags" : [],
                     "default" : 0.0,
-                    "description" : "grain: 1000 times the rms density, measured at density 1 through a hole of 48 micrometers; 0 for none"
+                    "description" : "grain: 1000 times the rms density, measured at density 1 through a hole of 48 micrometers; 0 for none; optionally for each layer of color film"
                 }, {
                     "name" : "filmGrainSize",
                     "types" : ["ANARI_FLOAT32"],
@@ -138,10 +138,10 @@
                     "description" : "size of the clumps of grain in micrometers"
                 }, {
                     "name" : "filmHalation",
-                    "types" : ["ANARI_FLOAT32"],
+                    "types" : ["ANARI_FLOAT32", "ANARI_FLOAT32_VEC3"],
                     "tags" : [],
                     "default" : 0.0,
-                    "description" : "fraction of the light that the back of the film reflects, and that appears around bright spots"
+                    "description" : "fraction of the light that the back of the film reflects, and that appears around bright spots; optionally for each layer of color film"
                 }, {
                     "name" : "filmBaseThickness",
                     "types" : ["ANARI_FLOAT32"],
@@ -175,9 +175,27 @@
                 }, {
                     "name" : "filmDensity",
                     "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32", "ANARI_FLOAT32_VEC3"],
+                    "tags" : [],
+                    "description" : "densities of the negative, for all development times of the first exposure, then the second, and so on; the image is not developed without it. Vectors are for color film, with layers that are sensitive to red, green and blue"
+                }, {
+                    "name" : "printLogExposure",
+                    "types" : ["ANARI_ARRAY1D"],
                     "elementType" : ["ANARI_FLOAT32"],
                     "tags" : [],
-                    "description" : "densities of the negative, for all development times of the first exposure, then the second, and so on; the image is not developed without it"
+                    "description" : "log10 of the exposures in lux seconds that printDensity is for, ascending"
+                }, {
+                    "name" : "printDensity",
+                    "types" : ["ANARI_ARRAY1D"],
+                    "elementType" : ["ANARI_FLOAT32", "ANARI_FLOAT32_VEC3"],
+                    "tags" : [],
+                    "description" : "densities of the film that the negative is printed on; vectors are for the layers of color film that absorb red, green and blue. A typical print film is used without it"
+                }, {
+                    "name" : "printColor",
+                    "types" : ["ANARI_FLOAT32_MAT3"],
+                    "tags" : [],
+                    "default" : [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                    "description" : "linear RGB, from the transmittances of the layers of the print film"
                 }
             ]
         }

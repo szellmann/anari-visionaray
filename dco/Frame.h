@@ -101,7 +101,7 @@ struct Frame
 
   // Exposure of the film in larger cells, before and after halation; optional
   struct {
-    float *in, *out;
+    float3 *in, *out;
     int2 size;
     int cellSize; // in pixels
   } halation;
@@ -245,6 +245,8 @@ struct Frame
       accumBuffer[idx] = accumID == 0
           ? s.color : (1-alpha)*accumBuffer[idx] + alpha*s.color;
       s.color = accumBuffer[idx];
+    } else if (film.curve) {
+      accumBuffer[idx] = s.color;
     }
 
     return s;
@@ -323,9 +325,9 @@ struct Frame
   }
 
   VSNRAY_FUNC
-  inline float filmExposure(int x, int y, float4 color) const
+  inline float3 filmExposure(int x, int y, float4 color) const
   {
-    const float H = film.expose(color);
+    const float3 H = film.expose(color);
     if (!halation.out)
       return H;
 
@@ -333,18 +335,18 @@ struct Frame
         float2(0.f), float2(halation.size - int2(1)));
     const int2 p0 = int2(pos), p1 = min(p0 + int2(1), halation.size - int2(1));
     const float2 f = pos - float2(p0);
-    const float *row0 = halation.out + p0.y * halation.size.x;
-    const float *row1 = halation.out + p1.y * halation.size.x;
-    const float reflected = lerp_r(lerp_r(row0[p0.x], row0[p1.x], f.x),
+    const float3 *row0 = halation.out + p0.y * halation.size.x;
+    const float3 *row1 = halation.out + p1.y * halation.size.x;
+    const float3 reflected = lerp_r(lerp_r(row0[p0.x], row0[p1.x], f.x),
         lerp_r(row1[p0.x], row1[p1.x], f.x), f.y);
     // The measured speed of the film includes it
-    return (H + film.halation * reflected) / (1.f + film.halation);
+    return (H + film.halation * reflected) / (float3(1.f) + film.halation);
   }
 
   VSNRAY_FUNC
   inline void gatherExposure(int x, int y) const
   {
-    float sum = 0.f;
+    float3 sum(0.f);
     int n = 0;
     for (int j=y*halation.cellSize; j<min((y+1)*halation.cellSize, int(size.y)); ++j) {
       for (int i=x*halation.cellSize; i<min((x+1)*halation.cellSize, int(size.x)); ++i) {
@@ -352,7 +354,7 @@ struct Frame
         ++n;
       }
     }
-    halation.in[y * halation.size.x + x] = sum / n;
+    halation.in[y * halation.size.x + x] = sum / float(n);
   }
 
   VSNRAY_FUNC
@@ -360,7 +362,8 @@ struct Frame
   {
     const float cell = halation.cellSize * film.pixelSize;
     const int radius = int(ceilf(5.5f*film.baseThickness/cell));
-    float sum = 0.f, sumW = 0.f;
+    float3 sum(0.f);
+    float sumW = 0.f;
     for (int j=-radius; j<=radius; ++j) {
       for (int i=-radius; i<=radius; ++i) {
         const float w = film.halationWeight(cell * sqrtf(float(i*i + j*j)));
@@ -384,9 +387,6 @@ struct Frame
   {
     const auto idx = y * size.x + x;
 
-    if (film.curve)
-      s.color = film.develop(filmExposure(x, y, s.color), s.color.w, x, y);
-
     switch (colorType) {
     case ANARI_UFIXED8_VEC4: {
       pixelBuffer[idx] = cvt_uint32(s.color);
@@ -405,6 +405,14 @@ struct Frame
     }
   }
 
+  VSNRAY_FUNC
+  inline void develop(int x, int y, PixelSample s) const
+  {
+    if (film.curve)
+      s.color = film.develop(filmExposure(x, y, s.color), s.color.w, x, y);
+    toneMap(x, y, s);
+  }
+
   // Passes that taaPass() also does, for the film
   enum { DevelopPass = -1, GatherExposurePass = -2, ReflectExposurePass = -3 };
 
@@ -417,7 +425,7 @@ struct Frame
     PixelSample s;
     if (pass == DevelopPass) {
       s.color = accumulatedColor(x, y);
-      toneMap(x, y, s);
+      develop(x, y, s);
       return;
     } else if (pass < 0) {
       if (x >= halation.size.x || y >= halation.size.y)
@@ -443,7 +451,7 @@ struct Frame
       }
       s.color = s.color * filterAlbedo(x, y);
     }
-    toneMap(x, y, s);
+    develop(x, y, s);
   }
 
   VSNRAY_FUNC

@@ -95,8 +95,8 @@ struct Frame : public helium::BaseFrame
   HostDeviceArray<uint32_t> m_objIdBuffer{deviceState()};
   HostDeviceArray<uint32_t> m_instIdBuffer{deviceState()};
   HostDeviceArray<float4> m_accumBuffer{deviceState()};
-  HostDeviceArray<float> m_exposureBuffer{deviceState()};
-  HostDeviceArray<float> m_halationBuffer{deviceState()};
+  HostDeviceArray<float3> m_exposureBuffer{deviceState()};
+  HostDeviceArray<float3> m_halationBuffer{deviceState()};
   DeviceArray<dco::LightTile> m_lightTiles;
 
   struct {
