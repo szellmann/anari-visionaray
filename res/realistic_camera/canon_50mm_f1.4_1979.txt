@@ -1,0 +1,25 @@
+# Canon 50 mm f/1.4, double Gauss
+# S. Tsuji, Canon, US 4,247,171, priority 1977, granted 1981, example 2, scaled
+# from 1. The same type as Canon's New FD 50 mm f/1.4 of 1979 (7 elements in 6
+# groups); if that is exactly this lens is not known. Film height: 35 mm still film
+# (36 x 24 mm). The stop position is computed from the entrance pupil in the
+# patent; the diameters are estimated from the f-number and the edge thicknesses
+
+filmHeight 24  # mm
+lensScale  0.001  # world units per mm
+
+# curvatureRadius apertureRadius thickness ior; see wide_22mm.txt
+     37.7185        19      5.035    1.7725
+     215.986        19      0.152         1
+     23.1095      16.5      4.659    1.6968
+     35.2485      15.5       1.67         1
+     60.7625      15.5     1.3785   1.64769
+      15.702      12.6    7.10785         1
+           0     11.95    7.37615         1
+    -16.9035      12.3     1.3575    1.7552
+    -117.515        14     5.9865    1.7725
+    -26.9055      14.8     0.4705         1
+    -174.779      15.3     4.1635    1.7725
+     -30.866      15.3      0.145         1
+     122.124        15      1.935    1.7725
+    -623.375        15          0         1

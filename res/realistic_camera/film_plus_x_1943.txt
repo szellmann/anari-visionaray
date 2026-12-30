@@ -1,0 +1,46 @@
+# Eastman Plus-X, black-and-white negative film of the early 1940s, an ESTIMATE
+# There is no measured data of that time in here: these are the curves and the
+# sensitivity of the later Plus-X (film_plus_x_1958.txt), shifted to the lower
+# speed. The speed is from recollections (ASA 50 in the 1940s, 80 later)
+
+speed             50  # ISO/ASA; what the exposure of the print is based on
+sensitivity       0.22 0.38 0.40  # to red, green and blue light
+granularity       14  # 1000 * rms density at 48 um and density 1; an estimate
+grainSize         9  # um; an estimate
+halation          0.03  # fraction of the light; an estimate, the base is gray to reduce it
+baseThickness     130  # um; an estimate
+developmentTime   5  # minutes; the normal one
+
+# Development times the curves are for, in minutes
+developmentTimes  4 5 6
+
+# logExposure (base 10, lux seconds), then the density for each development time
+ -2.60  0.210  0.210  0.210
+ -2.50  0.212  0.221  0.226
+ -2.40  0.217  0.235  0.245
+ -2.30  0.228  0.252  0.268
+ -2.20  0.246  0.276  0.296
+ -2.10  0.271  0.307  0.332
+ -2.00  0.302  0.345  0.375
+ -1.90  0.336  0.391  0.426
+ -1.80  0.377  0.443  0.485
+ -1.70  0.426  0.501  0.551
+ -1.60  0.480  0.563  0.622
+ -1.50  0.535  0.630  0.695
+ -1.40  0.592  0.698  0.770
+ -1.30  0.651  0.765  0.845
+ -1.20  0.712  0.833  0.920
+ -1.10  0.776  0.905  0.995
+ -1.00  0.842  0.978  1.070
+ -0.90  0.910  1.050  1.145
+ -0.80  0.980  1.122  1.220
+ -0.70  1.050  1.195  1.295
+ -0.60  1.117  1.268  1.370
+ -0.50  1.179  1.340  1.445
+ -0.40  1.238  1.408  1.517
+ -0.30  1.295  1.475  1.585
+ -0.20  1.350  1.538  1.650
+ -0.10  1.404  1.599  1.714
+  0.00  1.454  1.656  1.776
+  0.10  1.499  1.709  1.834
+  0.20  1.540  1.760  1.890

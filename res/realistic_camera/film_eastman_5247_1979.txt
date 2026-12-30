@@ -1,0 +1,41 @@
+# Eastman Color Negative Film 5247, color negative film (this version since 1974)
+# Digitized from Kodak's data sheet TI0835 (1993; the curves are from June 1983),
+# process ECN-2; the film of 1979 can have been different. The sensitivity is
+# for each layer, over 100 nm each, and relative to white: the film is made for
+# tungsten light, so this is as if with the filter for the light in the scene
+
+speed             125  # ISO/ASA; what the exposure of the print is based on
+sensitivity       0.97 0.03 0.00  0.00 0.98 0.02  0.00 0.02 0.98  # of the layers for red, green and blue, each to red, green and blue light
+granularity       5 5 5  # 1000 * rms density at 48 um, for the three layers; the data sheet says "less than 5"
+grainSize         6  # um; an estimate
+halation          0.01 0.003 0  # fraction of the light, for the three layers; an estimate, the black backing absorbs almost all of it
+baseThickness     130  # um; an estimate
+
+# logExposure (base 10, lux seconds), then the densities for red, green and blue
+ -2.60  0.176  0.538  0.967
+ -2.50  0.186  0.560  0.987
+ -2.40  0.196  0.580  1.007
+ -2.30  0.225  0.615  1.027
+ -2.20  0.269  0.654  1.060
+ -2.10  0.303  0.689  1.107
+ -2.00  0.354  0.746  1.164
+ -1.90  0.407  0.801  1.221
+ -1.80  0.462  0.862  1.279
+ -1.70  0.513  0.922  1.341
+ -1.60  0.564  0.979  1.397
+ -1.50  0.625  1.040  1.461
+ -1.40  0.672  1.102  1.517
+ -1.30  0.726  1.162  1.571
+ -1.20  0.776  1.225  1.631
+ -1.10  0.833  1.282  1.687
+ -1.00  0.889  1.345  1.751
+ -0.90  0.940  1.401  1.807
+ -0.80  0.996  1.465  1.864
+ -0.70  1.053  1.524  1.921
+ -0.60  1.102  1.579  1.978
+ -0.50  1.160  1.640  2.041
+ -0.40  1.210  1.699  2.098
+ -0.30  1.267  1.763  2.161
+ -0.20  1.321  1.819  2.218
+ -0.10  1.377  1.874  2.281
+  0.00  1.438  1.924  2.342

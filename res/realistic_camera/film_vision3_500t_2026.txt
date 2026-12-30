@@ -1,0 +1,64 @@
+# Kodak Vision3 500T 5219, color negative film (since 2007)
+# Digitized from Kodak's data sheet H-1-5219t, process ECN-2. The sensitivity is
+# for each layer, over 100 nm each, and relative to white: the film is made for
+# tungsten light, so this is as if with the filter for the light in the scene
+
+speed             500  # ISO/ASA; what the exposure of the print is based on
+sensitivity       0.91 0.09 0.00  0.00 0.95 0.05  0.00 0.03 0.97  # of the layers for red, green and blue, each to red, green and blue light
+granularity       9 10 24  # 1000 * rms density at 48 um, for the three layers, scaled to density 1 from that for a gray card
+grainSize         7  # um; an estimate
+halation          0.01 0.003 0  # fraction of the light, for the three layers; an estimate, the black backing absorbs almost all of it
+baseThickness     130  # um; an estimate
+
+# logExposure (base 10, lux seconds), then the densities for red, green and blue
+ -4.00  0.189  0.585  0.840
+ -3.90  0.192  0.586  0.842
+ -3.80  0.194  0.587  0.844
+ -3.70  0.197  0.590  0.847
+ -3.60  0.201  0.594  0.848
+ -3.50  0.206  0.600  0.850
+ -3.40  0.216  0.612  0.861
+ -3.30  0.231  0.628  0.877
+ -3.20  0.247  0.646  0.893
+ -3.10  0.266  0.668  0.911
+ -3.00  0.286  0.690  0.932
+ -2.90  0.310  0.716  0.956
+ -2.80  0.338  0.749  0.984
+ -2.70  0.370  0.785  1.021
+ -2.60  0.406  0.828  1.065
+ -2.50  0.449  0.879  1.116
+ -2.40  0.493  0.932  1.170
+ -2.30  0.538  0.985  1.225
+ -2.20  0.583  1.038  1.280
+ -2.10  0.628  1.092  1.333
+ -2.00  0.674  1.146  1.385
+ -1.90  0.719  1.199  1.436
+ -1.80  0.764  1.253  1.488
+ -1.70  0.809  1.307  1.539
+ -1.60  0.855  1.361  1.591
+ -1.50  0.900  1.415  1.642
+ -1.40  0.946  1.468  1.693
+ -1.30  0.992  1.521  1.745
+ -1.20  1.038  1.574  1.796
+ -1.10  1.084  1.627  1.847
+ -1.00  1.129  1.680  1.899
+ -0.90  1.175  1.734  1.951
+ -0.80  1.221  1.787  2.003
+ -0.70  1.267  1.841  2.056
+ -0.60  1.313  1.894  2.109
+ -0.50  1.359  1.948  2.162
+ -0.40  1.405  2.001  2.214
+ -0.30  1.448  2.053  2.264
+ -0.20  1.490  2.103  2.313
+ -0.10  1.531  2.151  2.361
+  0.00  1.570  2.198  2.407
+  0.10  1.609  2.245  2.452
+  0.20  1.647  2.291  2.495
+  0.30  1.683  2.335  2.538
+  0.40  1.718  2.377  2.579
+  0.50  1.750  2.416  2.615
+  0.60  1.777  2.450  2.644
+  0.70  1.801  2.482  2.670
+  0.80  1.823  2.511  2.696
+  0.90  1.843  2.537  2.721
+  1.00  1.862  2.562  2.745

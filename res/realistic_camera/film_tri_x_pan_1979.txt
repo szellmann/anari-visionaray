@@ -1,0 +1,52 @@
+# Kodak Tri-X Pan (TX), black-and-white negative film, 35 mm, for still cameras,
+# before it was replaced by today's Tri-X 400 (film_tri_x_2026.txt)
+# Digitized from Kodak's data sheet F-9 (2003), developer D-76, large tank, 20 C;
+# the film of 1979 can have been different. The sensitivity is the average over
+# 100 nm each, for density 1
+
+speed             400  # ISO/ASA; what the exposure of the print is based on
+sensitivity       0.12 0.31 0.57  # to red, green and blue light
+granularity       17  # 1000 * rms density at 48 um and density 1
+grainSize         9  # um; an estimate
+halation          0.02  # fraction of the light; an estimate
+baseThickness     127  # um
+developmentTime   9  # minutes; the normal one
+
+# Development times the curves are for, in minutes
+developmentTimes  7 9 11
+
+# logExposure (base 10, lux seconds), then the density for each development time
+ -3.30  0.277  0.281  0.291
+ -3.20  0.277  0.286  0.297
+ -3.10  0.279  0.292  0.306
+ -3.00  0.283  0.300  0.317
+ -2.90  0.294  0.314  0.334
+ -2.80  0.314  0.336  0.359
+ -2.70  0.341  0.369  0.397
+ -2.60  0.371  0.412  0.449
+ -2.50  0.404  0.464  0.512
+ -2.40  0.441  0.522  0.583
+ -2.30  0.482  0.582  0.662
+ -2.20  0.528  0.644  0.744
+ -2.10  0.579  0.710  0.823
+ -2.00  0.634  0.777  0.899
+ -1.90  0.692  0.841  0.977
+ -1.80  0.751  0.902  1.053
+ -1.70  0.808  0.962  1.121
+ -1.60  0.862  1.022  1.189
+ -1.50  0.914  1.082  1.267
+ -1.40  0.967  1.142  1.348
+ -1.30  1.023  1.202  1.420
+ -1.20  1.080  1.260  1.481
+ -1.10  1.134  1.314  1.538
+ -1.00  1.185  1.362  1.594
+ -0.90  1.234  1.406  1.652
+ -0.80  1.285  1.447  1.709
+ -0.70  1.334  1.487  1.760
+ -0.60  1.382  1.528  1.807
+ -0.50  1.426  1.571  1.855
+ -0.40  1.467  1.616  1.904
+ -0.30  1.507  1.661  1.955
+ -0.20  1.547  1.707  2.005
+ -0.10  1.587  1.755  2.054
+  0.00  1.627  1.805  2.105
