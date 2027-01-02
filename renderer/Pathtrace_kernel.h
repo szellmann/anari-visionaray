@@ -610,15 +610,31 @@ inline void renderPixelPathtrace(int x, int y,
       float3 intensity{0.f};
       float alpha{1.f};
       bool seeThrough{true}; // only transmissive surfaces so far
+      // The first two semi-transparent surfaces that are directly visible get
+      // blended: when the path from there ends, a new one starts behind them
+      const Ray primaryRay = ray;
+      PixelSample layer = ps;
+      int numBlended{0};
+      float weightBehind{0.f}, tBehind{0.f};
       for (unsigned passID=0, bounceID=0;true;++passID) {
         ray = clipRay(ray, rendererState.clipPlanes, rendererState.numClipPlanes);
         bool shadow = rayType == Shadow || rayType == AO;
         float3 transmittance{1.f};
         HitRec hitRec = intersectAll(ray, worldID, onDevice, rng, bounceID, shadow,
-            rayType == Shadow && shadeState.shadowPassesGlass, transmittance);
+            rayType == Shadow && shadeState.shadowPassesGlass, transmittance,
+            rayType == Radiance && bounceID == 0 && numBlended < 2);
 
-        // The background is visible through transmissive surfaces:
-        if (rayType == Radiance && bounceID > 0 && seeThrough && !hitRec.hit()) {
+        if (rayType == Radiance && bounceID == 0
+            && hitRec.type == HitRec::Surface && hitRec.asSurface.opacity < 1.f) {
+          weightBehind = throughput.x * (1.f-hitRec.asSurface.opacity);
+          tBehind = hitRec.t + epsilonFrom(
+              ray.ori + hitRec.t * ray.dir, ray.dir, hitRec.t);
+          throughput *= hitRec.asSurface.opacity;
+          numBlended++;
+        }
+
+        // The background is visible through transmissive and blended surfaces:
+        if (rayType == Radiance && passID > 0 && seeThrough && !hitRec.hit()) {
           intensity += throughput * ps.color.xyz();
           alpha -= rgb_to_luminance(throughput) * (1.f-ps.color.w);
         }
@@ -630,7 +646,15 @@ inline void renderPixelPathtrace(int x, int y,
               rendererState,
               hitRec,
               shadeState,
-              ps, bounceID, transmittance);
+              layer, bounceID, transmittance);
+
+        if (rayType == Radiance && bounceID == 0) {
+          // Blend albedo like color, the rest is from the closest surface
+          const float3 albedo = (passID > 0 ? ps.albedo : float3(0.f))
+              + throughput * layer.albedo;
+          if (passID == 0) ps = layer;
+          ps.albedo = albedo;
+        }
 
         if (rayType == Shadow)
           shadeState.shadedColor *= transmittance;
@@ -670,17 +694,30 @@ inline void renderPixelPathtrace(int x, int y,
 
         float tpmax = max_element(throughput);
 
-        if (rayType == Miss || bounceID > rendererState.maxBounce ||
-                    tpmax < FLT_MIN) {
-          break;
-        }
+        bool done = rayType == Miss || bounceID > rendererState.maxBounce ||
+                    tpmax < FLT_MIN;
 
         // Russian roulette
-        if (bounceID > 1 && rayType == Radiance) {
+        if (!done && bounceID > 1 && rayType == Radiance) {
           float prob = tpmax;
-          if (rng.next() > prob)
-            break;
+          done = rng.next() > prob;
           throughput /= prob;
+        }
+
+        if (done) {
+          if (weightBehind == 0.f)
+            break;
+
+          // Continue behind the blended surface
+          ray = primaryRay;
+          ray.tmin = tBehind;
+          rayType = Radiance;
+          shadeState = {};
+          throughput = float3(weightBehind);
+          weightBehind = 0.f;
+          layer.albedo = float3(0.f);
+          seeThrough = true;
+          bounceID = 0;
         }
       }
 

@@ -1931,6 +1931,8 @@ struct HitRecLight
   unsigned lightID{UINT_MAX};
 };
 
+// Passes transparent surfaces at random, by their opacity. With blend, stops at
+// the first semi-transparent one and returns its opacity, otherwise returns 1
 template <bool EvalOpacity>
 VSNRAY_FUNC
 inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
@@ -1938,8 +1940,11 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
     Random &rng, unsigned worldID,
     bool shadow,
     bool passTransmissive,
-    float3 &transmittance)
+    float3 &transmittance,
+    bool blend,
+    float &blendOpacity)
 {
+  blendOpacity = 1.f;
   // Shadow rays stop at the first hit they find, which need not be the
   // closest. That's only correct for opaque hits: skipping a transparent one
   // would skip the surfaces before it, too.
@@ -1992,6 +1997,11 @@ inline hit_record<Ray, primitive<unsigned>> intersectSurfaces(
       anyHit = false;
       hr = intersectSurfaces(ray, onDevice.TLSs[worldID], anyHit);
       continue;
+    }
+
+    if (blend && opacity > 0.f && opacity < 1.f) {
+      blendOpacity = opacity;
+      break;
     }
 
     float r = rng();
@@ -2332,6 +2342,7 @@ struct HitRec
   union {
     struct {
       float u, v;
+      float opacity; // 1, unless the surface is to be blended
     } asSurface;
     struct {
       float3 albedo;
@@ -2350,17 +2361,19 @@ VSNRAY_FUNC
 inline HitRec intersectAll(
     const Ray &ray, unsigned worldID,  const DeviceObjectRegistry &onDevice,
     Random &rng, unsigned bounceID, bool shadow,
-    bool passTransmissive, float3 &transmittance)
+    bool passTransmissive, float3 &transmittance, bool blend)
 {
   const dco::World &world = onDevice.worlds[worldID];
 
   hit_record<Ray, primitive<unsigned>> surface;
   HitRecLight light;
   dco::HitRecordVolume volume;
+  float opacity{1.f};
 
   if (world.numSurfaces)
     surface = intersectSurfaces<1>(
-        ray, onDevice, rng, worldID, shadow, passTransmissive, transmittance);
+        ray, onDevice, rng, worldID, shadow, passTransmissive, transmittance,
+        blend, opacity);
   if (world.numLights)
     light = intersectLights(ray, worldID, onDevice, bounceID/*, shadow*/);
   if (world.numVolumes)
@@ -2394,6 +2407,7 @@ inline HitRec intersectAll(
     hr.instID           = surface.inst_id;
     hr.asSurface.u      = surface.u;
     hr.asSurface.v      = surface.v;
+    hr.asSurface.opacity = opacity;
   } else {
     hr.type             = HitRec::None;
   }
